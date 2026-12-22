@@ -1,0 +1,38 @@
+[package]
+name = "basmety"
+version = "2.8.5"
+edition = "2021"
+description = "بصمتي — Basmety attendance tracker (Rust rebuild)"
+license = "MIT"
+
+[lib]
+name = "basmety"
+path = "src/lib.rs"
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "basmety"
+path = "src/main.rs"
+
+# Dioxus mobile (WebView) only on Android; host builds run core tests
+# without pulling desktop GTK/WebKit system libraries.
+[target.'cfg(target_os = "android")'.dependencies]
+dioxus = { version = "0.7", features = ["mobile"] }
+
+[features]
+default = []
+
+# Release hardening against reverse engineering:
+# - strip symbols from the native library
+# - panic=abort removes unwinding tables / panic payload strings paths
+# - LTO + single codegen unit + opt-level 3 make decompilation harder
+# - no debug info at all
+[profile.release]
+strip = true
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = false
