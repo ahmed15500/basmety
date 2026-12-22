@@ -95,6 +95,9 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.widget.RemoteViews
 import android.widget.ScrollView
 import android.widget.TextView
@@ -1759,6 +1762,9 @@ class PortalActivity : Activity() {
     // thread and only accept results while this is the ERP origin.
     @Volatile private var currentPortalUrl: String = ""
     @Volatile private var bridgeRejectNoted = false
+    private lateinit var loadingOverlay: LinearLayout
+    private lateinit var loadingBar: ProgressBar
+    private var loadingDone = false
     private lateinit var detailsView: TextView
     private lateinit var detailsScroll: ScrollView
     private var mode: String = "sync"
@@ -2461,6 +2467,11 @@ class PortalActivity : Activity() {
             lp.alpha = 0f
             lp.dimAmount = 0f
             window.attributes = lp
+            // v2.8.6: no black surface at all — transparent window
+            // background, dim flag cleared (Ahmed: screen went almost
+            // black during sync).
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -2494,6 +2505,10 @@ class PortalActivity : Activity() {
                 }
             }, 90_000)
         }
+        if (!silent) {
+            window.setBackgroundDrawable(ColorDrawable(Color.rgb(246, 244, 255)))
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        }
         setupJob()
         val requestedUrl = if (isJobMode()) jobSteps[0].url
             else intent?.getStringExtra("url")
@@ -2508,7 +2523,7 @@ class PortalActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(21, 7, 36))
+            setBackgroundColor(Color.rgb(246, 244, 255))
         }
         domainView = TextView(this).apply {
             text = "🔒 $ERP_HOST"
@@ -2525,6 +2540,7 @@ class PortalActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val frame = FrameLayout(this)
         webView = WebView(this).apply {
+            setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.userAgentString = BROWSER_UA
@@ -2547,11 +2563,15 @@ class PortalActivity : Activity() {
             cm.setAcceptThirdPartyCookies(this, false)
             addJavascriptInterface(JsBridge(), "BasmetyBridge")
             webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    super.onProgressChanged(view, newProgress)
+                    if (!silent && !loadingDone && ::loadingBar.isInitialized) {
+                        loadingBar.progress = newProgress
+                    }
+                }
                 override fun onJsConfirm(
                     view: WebView?, url: String?, message: String?, result: JsResult?
                 ): Boolean {
-                    // Only inside a submit/cancel job Ahmed explicitly
-                    // confirmed in the app review screen.
                     if (applyClicked || cancelClicked) result?.confirm()
                     else result?.cancel()
                     return true
@@ -2599,6 +2619,10 @@ class PortalActivity : Activity() {
                     super.onReceivedError(view, request, error)
                     if (request?.isForMainFrame == true) {
                         loadFailed = true
+                        if (!silent && ::loadingOverlay.isInitialized) {
+                            loadingDone = true
+                            loadingOverlay.visibility = View.GONE
+                        }
                         val desc = error?.description?.toString() ?: "خطأ غير معروف"
                         addNote("⚠️ فشل تحميل الصفحة: $desc — ${request.url}")
                         setStatus("⚠️ فشل تحميل صفحة البوابة — اتأكد من النت ودوس «↻»")
@@ -2618,6 +2642,10 @@ class PortalActivity : Activity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    if (!silent && !loadingDone) {
+                        loadingDone = true
+                        if (::loadingOverlay.isInitialized) loadingOverlay.visibility = View.GONE
+                    }
                     try { CookieManager.getInstance().flush() } catch (_: Exception) { }
                     val u = url ?: return
                     if (u != "about:blank") {
@@ -2756,6 +2784,46 @@ class PortalActivity : Activity() {
             }
         }
         frame.addView(webView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // v2.8.6 branded loading screen instead of the near-black
+        // blank WebView (Ahmed complaint). Silent sync never shows it.
+        loadingOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(72, 72, 72, 72)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(246, 244, 255), Color.rgb(226, 232, 255))
+            )
+            visibility = if (silent) View.GONE else View.VISIBLE
+            addView(TextView(this@PortalActivity).apply {
+                text = "بصمتي"
+                textSize = 40f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.rgb(36, 27, 77))
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(this@PortalActivity).apply {
+                text = "جاري الاتصال ببوابة الجامعة…"
+                textSize = 17f
+                setTextColor(Color.rgb(74, 66, 112))
+                gravity = Gravity.CENTER
+                setPadding(0, 24, 0, 36)
+            })
+            loadingBar = ProgressBar(
+                this@PortalActivity, null, android.R.attr.progressBarStyleHorizontal
+            ).apply { max = 100; progress = 5 }
+            addView(loadingBar, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(TextView(this@PortalActivity).apply {
+                text = "بوابة الموظف — جامعة هليوبوليس"
+                textSize = 13f
+                setTextColor(Color.rgb(120, 112, 150))
+                gravity = Gravity.CENTER
+                setPadding(0, 28, 0, 0)
+            })
+        }
+        frame.addView(loadingOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(frame, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))

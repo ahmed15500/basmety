@@ -32,8 +32,8 @@ JAR = os.path.join(HOME, "workspace/tools/jdk17/bin/jar")
 KOTLIN_DEPS = os.path.join(HOME, "workspace/basmety/manual-build/deps")
 KEYSTORE = os.path.join(HOME, "workspace/basmety/signing/basmety-release.jks")
 SIGNING_TXT = os.path.join(HOME, "workspace/basmety/signing/SIGNING.txt")
-VERSION_CODE = 32
-VERSION_NAME = "2.8.5"
+VERSION_CODE = 33
+VERSION_NAME = "2.8.6"
 OUT_APK = os.path.join(PROJECT, f"Basmety-Rust-v{VERSION_NAME}.apk")
 USE_R8 = "--no-r8" not in sys.argv  # R8 shrink+obfuscate by default; --no-r8 = plain d8 fallback
 MAVEN = "https://dl.google.com/dl/android/maven2"
@@ -190,6 +190,7 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
             android:exported="false" android:label="بصمتي — خطأ" />
         <activity android:name="dev.dioxus.main.PortalActivity"
             android:exported="false" android:label="بوابة الموظف"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|keyboardHidden|keyboard|uiMode|fontScale|density|locale|layoutDirection" />
         <activity android:name="dev.dioxus.main.ExportActivity"
             android:exported="false" android:label="تصدير إكسل"
@@ -685,7 +686,8 @@ object CrashGuard {
         } catch (_: Throwable) {
             "?"
         }
-        return "Basmety " + version + " | " + Build.MANUFACTURER + " " +
+        return "Basmety " + version + " crash_epoch=" +
+            (System.currentTimeMillis() / 1000) + " | " + Build.MANUFACTURER + " " +
             Build.MODEL + " | Android " + Build.VERSION.RELEASE +
             " (SDK " + Build.VERSION.SDK_INT + ")"
     }
@@ -710,21 +712,38 @@ object CrashGuard {
         }
     }
 
+    @Volatile private var shownThisProcess = false
+
+    private fun currentVersionName(ctx: Context): String = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
+    } catch (_: Throwable) { "?" }
+
     /** Returns true if a previous crash file was shown (caller must not
-     *  continue normal startup). */
+     *  continue normal startup).
+     *  v2.8.6 anti-loop: a crash recorded by an OLDER build (or a legacy
+     *  unstamped trace) is stale — the update may already fix it — so it
+     *  is cleared and startup proceeds instead of crash-screening every
+     *  launch. Only a crash stamped with THIS version is shown, and at
+     *  most once per process. */
     fun checkPrevious(activity: Activity): Boolean {
+        if (shownThisProcess) return false
+        val current = currentVersionName(activity)
         for (name in listOf("crash-java.txt", "crash-native.txt")) {
             val f = File(activity.filesDir, name)
-            if (f.exists()) {
-                val trace = try { f.readText() } catch (_: Throwable) { "" }
-                if (trace.isNotBlank()) {
-                    val i = Intent(activity, CrashActivity::class.java)
-                    i.putExtra("trace", trace)
-                    activity.startActivity(i)
-                    activity.finish()
-                    return true
-                }
+            if (!f.exists()) continue
+            val trace = try { f.readText() } catch (_: Throwable) { "" }
+            if (trace.isBlank()) { try { f.delete() } catch (_: Throwable) {}; continue }
+            val stamped = Regex("Basmety ([0-9]+\\\\.[0-9]+\\\\.[0-9]+)").find(trace)?.groupValues?.get(1)
+            if (stamped != current) {
+                try { f.delete() } catch (_: Throwable) {}
+                continue
             }
+            shownThisProcess = true
+            val i = Intent(activity, CrashActivity::class.java)
+            i.putExtra("trace", trace)
+            activity.startActivity(i)
+            activity.finish()
+            return true
         }
         return false
     }
@@ -819,6 +838,163 @@ class CrashActivity : Activity() {
 """
 
 
+# v2.8.6: WryActivity is rewritten wholesale (not patched) with a
+# native-lifecycle guard. Root cause of the crash loop: when
+# CrashGuard.checkPrevious() suppressed create() in onCreate, the
+# generated activity STILL called native start/resume/destroy, and
+# tao destroy() -> ndk_context::release_android_context() asserted
+# on a context that was never initialized; a recreated activity in
+# the same process likewise re-ran tao create() ->
+# initialize_android_context asserted previous.is_none() BEFORE Rust
+# main() (where the v2.8.5 claim_app_launch guard lives) ever ran.
+# Guard: an instance whose create() was suppressed never touches
+# native lifecycle; vendored ndk-context is idempotent as backstop.
+WRY_KT = """package dev.dioxus.main
+
+import dev.dioxus.main.RustWebView
+import android.annotation.SuppressLint
+import android.os.Build
+import android.os.Bundle
+import android.webkit.WebView
+import android.view.KeyEvent
+import androidx.appcompat.app.AppCompatActivity
+
+abstract class WryActivity : AppCompatActivity() {
+    private lateinit var mWebView: RustWebView
+    open val handleBackNavigation: Boolean = true
+
+    // True when CrashGuard suppressed native startup for THIS instance
+    // (previous-crash screen). Such an instance must never call native
+    // lifecycle functions: tao destroy() would release an ndk-context
+    // that was never initialized and panic (v2.8.6 crash-loop fix).
+    private var nativeSuppressed = false
+
+    open fun onWebViewCreate(webView: WebView) { }
+
+    fun setWebView(webView: RustWebView) {
+        mWebView = webView
+        onWebViewCreate(webView)
+    }
+
+    val version: String
+        @SuppressLint("WebViewApiAvailability", "ObsoleteSdkInt")
+        get() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return WebView.getCurrentWebViewPackage()?.versionName ?: ""
+            }
+            var webViewPackage = "com.google.android.webview"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                webViewPackage = "com.android.chrome"
+            }
+            try {
+                @Suppress("DEPRECATION")
+                val info = packageManager.getPackageInfo(webViewPackage, 0)
+                return info.versionName.toString()
+            } catch (ex: Exception) {
+                Logger.warn("Unable to get package info for '$webViewPackage'$ex")
+            }
+            try {
+                @Suppress("DEPRECATION")
+                val info = packageManager.getPackageInfo("com.android.webview", 0)
+                return info.versionName.toString()
+            } catch (ex: Exception) {
+                Logger.warn("Unable to get package info for 'com.android.webview'$ex")
+            }
+            return ""
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (CrashGuard.checkPrevious(this)) {
+            nativeSuppressed = true
+            return
+        }
+        try { create(this) } catch (t: Throwable) { throw RuntimeException(t) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!nativeSuppressed) start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ShellBridge.mainActivity = java.lang.ref.WeakReference(this)
+        try { ShellBridge.onMainResume(this) } catch (_: Throwable) {}
+        if (!nativeSuppressed) resume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (!nativeSuppressed) pause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!nativeSuppressed) stop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!nativeSuppressed) focus(hasFocus)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!nativeSuppressed) save()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (!nativeSuppressed) {
+            destroy()
+            onActivityDestroy()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (!nativeSuppressed) memory()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (handleBackNavigation && keyCode == KeyEvent.KEYCODE_BACK &&
+            ::mWebView.isInitialized && mWebView.canGoBack()) {
+            mWebView.goBack()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    fun getAppClass(name: String): Class<*> {
+        return Class.forName(name)
+    }
+
+    companion object {
+        init {
+            System.loadLibrary("dioxusmain")
+        }
+    }
+
+    private external fun create(activity: WryActivity)
+    private external fun start()
+    private external fun resume()
+    private external fun pause()
+    private external fun stop()
+    private external fun save()
+    private external fun destroy()
+    private external fun onActivityDestroy()
+    private external fun memory()
+    private external fun focus(focus: Boolean)
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        try { ShellBridge.writePermStatus(this) } catch (_: Throwable) {}
+    }
+}
+"""
+
+
 BUILD_CONFIG = f"""package com.ahmed.basmety;
 public final class BuildConfig {{
     public static final boolean DEBUG = false;
@@ -859,49 +1035,24 @@ def main():
         shutil.copy(os.path.join(PROJECT, "assets", asset),
                     os.path.join(gen_assets, asset))
     wry = os.path.join(kotlin_dir, "WryActivity.kt")
-    wc = open(wry).read()
-    if "CrashGuard.checkPrevious" not in wc:
-        wc = wc.replace(
-            "        super.onCreate(savedInstanceState)\n        create(this)",
-            "        super.onCreate(savedInstanceState)\n"
-            "        if (CrashGuard.checkPrevious(this)) return\n"
-            "        try { create(this) } catch (t: Throwable) {"
-            " throw RuntimeException(t) }")
-        open(wry, "w").write(wc)
-    # Phase 2: keep a weak ref to the main activity for the runtime
-    # notification-permission request, and refresh perm status after it.
-    wc = open(wry).read()
-    if "ShellBridge.mainActivity" not in wc:
-        wc = wc.replace(
-            "    override fun onResume() {\n        super.onResume()",
-            "    override fun onResume() {\n        super.onResume()\n"
-            "        ShellBridge.mainActivity = java.lang.ref.WeakReference(this)")
-        override = (
-            "\n    override fun onRequestPermissionsResult(requestCode: Int,"
-            " permissions: Array<out String>, grantResults: IntArray) {\n"
-            "        super.onRequestPermissionsResult(requestCode, permissions, grantResults)\n"
-            "        try { ShellBridge.writePermStatus(this) } catch (_: Throwable) {}\n"
-            "    }\n")
-        stripped = wc.rstrip()
-        assert stripped.endswith("}")
-        wc = stripped[: stripped.rfind("}")] + override + "}\n"
-        open(wry, "w").write(wc)
-    # v2.8.4: foreground-return signal for the auto update check.
-    # Own guard: the generated WryActivity persists between builds,
-    # so this must patch already-patched files too.
-    wc = open(wry).read()
-    if "ShellBridge.onMainResume" not in wc:
-        assert "ShellBridge.mainActivity" in wc, "WryActivity onResume patch missing"
-        wc = wc.replace(
-            "        ShellBridge.mainActivity = java.lang.ref.WeakReference(this)",
-            "        ShellBridge.mainActivity = java.lang.ref.WeakReference(this)\n"
-            "        try { ShellBridge.onMainResume(this) } catch (_: Throwable) {}",
-            1)
-        open(wry, "w").write(wc)
+    with open(wry, "w") as f:
+        f.write(WRY_KT)
     paths = download_deps()
     jars, res_dirs, lib_packages = extract_aars(paths)
     app_res = os.path.join(GEN, "app/src/main/res")
     # adaptive-icon background colour referenced by the Kotlin icons
+    # v2.8.6: light window background so app open / portal entry never
+    # flashes black (Ahmed complaint).
+    with open(os.path.join(app_res, "values/styles.xml"), "w") as f:
+        f.write("""<resources>
+    <style name="AppTheme" parent="@style/Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">#F6F4FF</item>
+        <item name="android:statusBarColor">#F6F4FF</item>
+        <item name="android:navigationBarColor">#F6F4FF</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
+""")
     colors = os.path.join(app_res, "values/colors.xml")
     cc = open(colors).read()
     if "ic_launcher_background" not in cc:

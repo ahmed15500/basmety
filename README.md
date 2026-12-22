@@ -1,6 +1,18 @@
 # بصمتي — Basmety (Rust rebuild)
 
 
+## v2.8.6 — crash-loop root fix
+
+- v2.8.5 still crash-looped on Ahmed's realme: the launch-claim guard
+  sat in Rust main(), but tao calls ndk_context::initialize_android_context
+  in create() BEFORE main() spawns, and a CrashGuard-suppressed activity
+  still called native destroy() -> release_android_context() on a
+  never-initialized context. Fixed at the right layers: vendored
+  ndk-context with idempotent initialize/release, WryActivity rewritten
+  with a native-lifecycle guard for suppressed instances, and CrashGuard
+  auto-clears crash files stamped by older builds (shown at most once
+  per process; traces carry version + crash_epoch).
+
 ## v2.8.5 — calendar dropdowns + crash fix + identity cleanup
 
 - Every date entry is a dropdown calendar picker (Arabic months, week

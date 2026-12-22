@@ -518,7 +518,17 @@ fn main() {
     // no Java exception. Record it first; the Kotlin shell shows the file
     // on next launch (CrashGuard.checkPrevious).
     std::panic::set_hook(Box::new(|info| {
-        let msg = format!("Rust panic: {info}\n");
+        // v2.8.6: stamp version + epoch so CrashGuard can tell a stale
+        // crash (older build, auto-clear) from a fresh one.
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let msg = format!(
+            "Basmety {} crash_epoch={} entry=rust-main\nRust panic: {info}\n",
+            env!("CARGO_PKG_VERSION"),
+            epoch
+        );
         let _ = std::fs::write("/data/data/com.ahmed.basmety/files/crash-native.txt", msg);
     }));
     if !claim_app_launch() {
