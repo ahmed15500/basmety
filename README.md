@@ -1,5 +1,26 @@
 # بصمتي — Basmety (Rust rebuild)
 
+## v2.9.0 — professionalism package (حزمة الاحتراف)
+
+- Sync-age indicator («آخر مزامنة من X», warning when stale >6h),
+  offline badge; all screens work from last synced data offline.
+- Offline request drafts: saved on-device, opened/reviewed/submitted
+  only after explicit confirmation when online — never auto-submit.
+- Encrypted backup export/import (password, PBKDF2+ChaCha20+HMAC in
+  src/pro.rs, SAF share/save/pick). ERP password/cookies never included.
+- Diagnostics log in Settings: plain-Arabic summary + copyable log.
+- Focused home (entry/remaining/departure/ring), month-end forecast
+  (labelled estimate + remaining permissions), visual month calendar
+  (attendance/leave/mission/permission/holiday colours, tap = day
+  editor; dropdown date pickers stay).
+- Smart notifications only: 10-min before 8h end, missed checkout,
+  request status change (quiet-hours aware). Monthly summary now
+  opt-in (default off).
+- Requests search + kind/status filters; designed empty states.
+- «ما الجديد» screen after update, confirmation haptics, screen
+  transitions; system font-scale via WebView textZoom, aria labels,
+  consistent dark theme; Basmety-identity splash, no flash.
+
 
 ## v2.8.6 — crash-loop root fix
 

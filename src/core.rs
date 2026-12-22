@@ -287,7 +287,7 @@ impl Default for Settings {
             portal_name: String::new(),
             bg_sync_enabled: true,
             forgotten_alert_enabled: true,
-            monthly_summary_enabled: true,
+            monthly_summary_enabled: false, // v2.9 smart-notifications only
             theme_auto: true,
             app_lock_enabled: false,
         }

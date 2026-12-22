@@ -32,8 +32,8 @@ JAR = os.path.join(HOME, "workspace/tools/jdk17/bin/jar")
 KOTLIN_DEPS = os.path.join(HOME, "workspace/basmety/manual-build/deps")
 KEYSTORE = os.path.join(HOME, "workspace/basmety/signing/basmety-release.jks")
 SIGNING_TXT = os.path.join(HOME, "workspace/basmety/signing/SIGNING.txt")
-VERSION_CODE = 33
-VERSION_NAME = "2.8.6"
+VERSION_CODE = 34
+VERSION_NAME = "2.9.0"
 OUT_APK = os.path.join(PROJECT, f"Basmety-Rust-v{VERSION_NAME}.apk")
 USE_R8 = "--no-r8" not in sys.argv  # R8 shrink+obfuscate by default; --no-r8 = plain d8 fallback
 MAVEN = "https://dl.google.com/dl/android/maven2"
@@ -166,6 +166,7 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <application android:name="dev.dioxus.main.CrashApplication" android:hasCode="true" android:supportsRtl="true"
         android:icon="@mipmap/ic_launcher"
         android:extractNativeLibs="true"
@@ -192,6 +193,9 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
             android:exported="false" android:label="بوابة الموظف"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|keyboardHidden|keyboard|uiMode|fontScale|density|locale|layoutDirection" />
+        <activity android:name="dev.dioxus.main.ImportBackupActivity"
+            android:exported="false" android:label="استرجاع نسخة احتياطية"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name="dev.dioxus.main.ExportActivity"
             android:exported="false" android:label="تصدير إكسل"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
@@ -869,7 +873,13 @@ abstract class WryActivity : AppCompatActivity() {
     // that was never initialized and panic (v2.8.6 crash-loop fix).
     private var nativeSuppressed = false
 
-    open fun onWebViewCreate(webView: WebView) { }
+    open fun onWebViewCreate(webView: WebView) {
+        // v2.9: respect the system font-size setting in the WebView UI.
+        try {
+            val scale = resources.configuration.fontScale
+            webView.settings.textZoom = (scale * 100).toInt().coerceIn(85, 160)
+        } catch (_: Throwable) { }
+    }
 
     fun setWebView(webView: RustWebView) {
         mWebView = webView
@@ -1046,7 +1056,7 @@ def main():
     with open(os.path.join(app_res, "values/styles.xml"), "w") as f:
         f.write("""<resources>
     <style name="AppTheme" parent="@style/Theme.AppCompat.Light.NoActionBar">
-        <item name="android:windowBackground">#F6F4FF</item>
+        <item name="android:windowBackground">@drawable/basmety_splash</item>
         <item name="android:statusBarColor">#F6F4FF</item>
         <item name="android:navigationBarColor">#F6F4FF</item>
         <item name="android:windowLightStatusBar">true</item>
@@ -1062,6 +1072,19 @@ def main():
     # file_paths for FileProvider
     with open(os.path.join(app_res, "xml/file_paths.xml"), "w") as f:
         f.write(FILE_PATHS)
+    # v2.9.0 Basmety-identity splash: light brand background + centred
+    # launcher mark, shown by the window before the WebView paints —
+    # no black/white flash on open.
+    os.makedirs(os.path.join(app_res, "drawable"), exist_ok=True)
+    with open(os.path.join(app_res, "drawable/basmety_splash.xml"), "w") as f:
+        f.write("""<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><solid android:color="#F6F4FF" /></shape></item>
+    <item android:width="160dp" android:height="160dp" android:gravity="center">
+        <bitmap android:src="@mipmap/ic_launcher" android:gravity="center" />
+    </item>
+</layer-list>
+""")
     # v2.7.0 home-screen widget resources
     for sub, name, content in (
         ("layout", "widget_basmety.xml", WIDGET_LAYOUT),

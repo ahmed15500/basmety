@@ -510,6 +510,50 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--primary); outli
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+/* ---------- v2.9 professionalism package ---------- */
+main > * { animation: page-in .22s ease-out; }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.offline-badge { display:flex; align-items:center; gap:8px; background:var(--warn-bg); color:var(--warn);
+  border-radius:12px; padding:10px 14px; margin-bottom:12px; font-size:14px; font-weight:600; }
+.sync-age { font-size:13px; font-weight:600; color:var(--muted); }
+.sync-age.stale { color:var(--warn); }
+.cal-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; margin-top:12px; }
+.cal-dow { text-align:center; font-size:12px; font-weight:700; color:var(--muted); padding:4px 0; }
+.cal-day { min-height:52px; border-radius:12px; border:1px solid var(--border); background:var(--card);
+  color:var(--text); font-family:inherit; cursor:pointer; padding:4px 2px;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+.cal-day .dn { font-size:16px; font-weight:700; line-height:1.1; }
+.cal-day .dt { font-size:10px; font-weight:600; line-height:1.2; }
+.cal-day.today { outline:2px solid var(--primary); outline-offset:-2px; }
+.cal-day.complete { background:var(--ok-bg); color:var(--ok); border-color:transparent; }
+.cal-day.deficit { background:var(--warn-bg); color:var(--warn); border-color:transparent; }
+.cal-day.missing { background:var(--bad-bg); color:var(--bad); border-color:transparent; }
+.cal-day.leave { background:var(--info-bg); color:var(--info); border-color:transparent; }
+.cal-day.trip { background:var(--primary-light); color:var(--primary); border-color:transparent; }
+.cal-day.perm { background:var(--accent-soft); color:var(--accent); border-color:transparent; }
+.cal-day.holiday { background:var(--dim-bg); color:var(--dim-text); border-color:transparent; }
+.cal-day.future { opacity:.45; }
+.cal-legend { display:flex; flex-wrap:wrap; gap:8px 14px; margin-top:12px; font-size:12px; color:var(--muted); }
+.cal-legend span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:3px; margin-inline-end:5px; background:var(--dim-bg); }
+.cal-legend .lg-complete::before { background:var(--ok-bg); border:1px solid var(--ok); }
+.cal-legend .lg-deficit::before { background:var(--warn-bg); border:1px solid var(--warn); }
+.cal-legend .lg-missing::before { background:var(--bad-bg); border:1px solid var(--bad); }
+.cal-legend .lg-leave::before { background:var(--info-bg); border:1px solid var(--info); }
+.cal-legend .lg-trip::before { background:var(--primary-light); border:1px solid var(--primary); }
+.empty-state { text-align:center; padding:28px 16px; color:var(--muted); }
+.empty-state .es-ic { width:56px; height:56px; margin:0 auto 10px; border-radius:18px;
+  background:var(--primary-light); color:var(--primary); display:flex; align-items:center; justify-content:center; }
+.empty-state .es-ic svg { width:28px; height:28px; }
+.empty-state h3 { color:var(--text); font-size:16px; margin-bottom:4px; }
+.empty-state p { font-size:14px; line-height:1.7; }
+.search-box { width:100%; min-height:52px; border-radius:12px; border:1px solid var(--input-border);
+  background:var(--input-bg); color:var(--text); font-family:inherit; font-size:16px; padding:10px 14px; margin-bottom:12px; }
+.forecast { background:var(--info-bg); border-color:transparent; box-shadow:none; }
+.forecast h2 { color:var(--info); }
+.whatsnew li { margin:0 18px 8px 0; line-height:1.8; color:var(--muted); font-size:15px; }
+button, .btn, .cal-day, .more-item { transition: transform .12s ease, background .15s ease, border-color .15s ease; }
+button:active, .btn:active { transform: scale(.98); }
+@media (prefers-reduced-motion: reduce) { main > * { animation:none; } }
 "#;
 
 #[cfg(target_os = "android")]
@@ -566,6 +610,8 @@ struct AppData {
     /// Store load warnings (corrupt-file quarantine / backup recovery)
     /// from THIS load — surfaced in the UI, never silent (item 7).
     warnings: Vec<String>,
+    /// v2.9: last known connectivity (shell net.json; default online).
+    online: bool,
 }
 
 #[cfg(target_os = "android")]
@@ -616,6 +662,11 @@ fn load_data() -> AppData {
     let salary = store.load_salary();
     let migration = store.load_migration();
     let warnings = store.take_warnings();
+    let online = std::fs::read_to_string(store.bridge_dir().join("net.json"))
+        .ok()
+        .and_then(|s| basmety::json::parse(&s))
+        .map(|v| v.bool_or("online", true))
+        .unwrap_or(true);
     AppData {
         settings,
         days,
@@ -627,6 +678,7 @@ fn load_data() -> AppData {
         salary,
         migration,
         warnings,
+        online,
     }
 }
 
@@ -692,6 +744,12 @@ fn send_cmd(action: &str, params: Vec<(&str, Value)>) {
     if std::fs::write(&tmp, &text).is_ok() {
         let _ = std::fs::rename(&tmp, &dest);
     }
+}
+
+/// v2.9: subtle confirmation haptic (18ms shell vibration).
+#[cfg(target_os = "android")]
+fn haptic() {
+    send_cmd("haptic", vec![]);
 }
 
 // v2.8.4 update-check gate (Ahmed: «ليه لما بدخل على اي برنامج عملناه
@@ -1252,8 +1310,25 @@ fn process_bridge(
             let age_ms = epoch_ms_now() - ts_ms;
             if ts_ms > 0 && (-60_000..=180_000).contains(&age_ms) {
                 request_update_check(false);
+                send_cmd("net_status", vec![]);
+                changed = true;
             }
         }
+    }
+
+    // v2.9 backup import picker result + connectivity refresh.
+    let import_result = dir.join("import_result.json");
+    if let Ok(text) = std::fs::read_to_string(&import_result) {
+        let _ = std::fs::remove_file(&import_result);
+        if let Some(v) = basmety::json::parse(&text) {
+            message.set(v.str_or("msg", "").to_string());
+            changed = true;
+        }
+    }
+    if dir.join("net.json").exists() {
+        // Reload once per poll is too much; net.json mtime check is
+        // skipped — load_data reads it whenever anything else
+        // changes, and startup/foreground re-request it.
     }
 
     // Portal extraction result
@@ -1664,6 +1739,13 @@ fn process_request_result(
     // (a balances-page read counts complete only when it is ok, on
     // the right form page, and actually carries balances).
     let mut req = store.load_requests();
+    // v2.9: snapshot statuses so a real change after sync can notify
+    // (smart notifications only — no change, no noise).
+    let old_statuses: std::collections::BTreeMap<String, String> = req
+        .requests
+        .iter()
+        .map(|r| (r.key(), r.status.clone()))
+        .collect();
     let mut complete_kinds: Vec<RequestKind> = Vec::new();
     let mut incomplete: Vec<String> = Vec::new();
     let mut login_seen = false;
@@ -1897,6 +1979,29 @@ fn process_request_result(
                 });
             }
             if save_req(&req, message) {
+                // v2.9 status-change notification (quiet-hours aware
+                // inside cmd_notify; deduped by old->new transition).
+                if all_kinds_complete {
+                    let settings = store.load_settings();
+                    for r in &req.requests {
+                        if let Some(old) = old_statuses.get(&r.key()) {
+                            if old != &r.status {
+                                cmd_notify(
+                                    9300 + (r.key().bytes().map(|b| b as i32).sum::<i32>() % 90),
+                                    "حالة طلبك اتغيرت",
+                                    &format!(
+                                        "{} بتاريخ {} بقت «{}»",
+                                        r.title_ar(),
+                                        r.date.map(|d| d.to_string()).unwrap_or_default(),
+                                        status_display_ar(&r.status)
+                                    ),
+                                    &settings,
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                }
                 if let Some(e) = fire_open_reminders(&load_data()) {
                     store.add_diag(DiagEntry {
                         time: stamp.clone(),
@@ -2304,6 +2409,23 @@ fn do_export_pdf(data: &AppData, period: (Date, Date), mode: &str, message: &mut
 /// does not flash the portal every time), reminder scheduling.
 #[cfg(target_os = "android")]
 fn startup(data: &AppData, message: &mut Signal<String>) {
+    send_cmd("net_status", vec![]);
+    // v2.9: fresh installs skip «ما الجديد» (nothing is "new" yet);
+    // updaters (last_seen older but non-zero, or legacy state with
+    // data) see it once. Legacy: state exists but field absent = 0
+    // with sync history -> treat as updater by stamping code-1.
+    {
+        let store0 = AppStore::device();
+        let mut st0 = store0.load_state();
+        if st0.last_seen_version_code == 0 {
+            st0.last_seen_version_code = if st0.last_sync.is_empty() {
+                VERSION_CODE
+            } else {
+                VERSION_CODE - 1
+            };
+            let _ = store0.save_state(&st0);
+        }
+    }
     send_cmd("perm_status", vec![]);
     send_cmd("creds_status", vec![]);
     // v2.7: a biometric verdict from a previous run must never
@@ -2954,6 +3076,38 @@ fn App() -> Element {
                 if review().is_some() {
                     ReviewCard { data, message, review, req_busy, req_job, guard }
                 }
+                if !data().online {
+                    div { class: "offline-badge", role: "status",
+                        "أنت أوفلاين دلوقتي — كل الشاشات شغالة من آخر بيانات متزامنة، والطلبات الجديدة هتتحفظ مسودات لحد ما النت يرجع."
+                    }
+                }
+                if data().state.last_seen_version_code < VERSION_CODE
+                    && data().state.last_seen_version_code > 0
+                {
+                    div { class: "card whatsnew", role: "dialog", aria_label: "ما الجديد في بصمتي",
+                        span { class: "pill", "ما الجديد في {VERSION_NAME}" }
+                        h2 { "بصمتي بقى أذكى وأوضح" }
+                        ul {
+                            li { "عمر آخر مزامنة ظاهر على طول، وبادج واضح لو أنت أوفلاين." }
+                            li { "مسودات طلبات أوفلاين: اكتب طلبك من غير نت وابعه بعد تأكيدك لما يرجع." }
+                            li { "نسخة احتياطية مشفرة بكلمة سر تصدّرها وتسترجعها على أي تليفون." }
+                            li { "تقويم شهري بصري بألوان الحضور والإجازة والمأمورية والإذن، وتوقع تقديري لآخر الشهر." }
+                            li { "بحث وفلترة في الطلبات، وسجل تشخيص بلغة بسيطة قابل للنسخ." }
+                        }
+                        button {
+                            class: "btn",
+                            onclick: move |_| {
+                                haptic();
+                                let store = AppStore::device();
+                                let mut st = store.load_state();
+                                st.last_seen_version_code = VERSION_CODE;
+                                let _ = store.save_state(&st);
+                                data.set(load_data());
+                            },
+                            "تمام، فهمت"
+                        }
+                    }
+                }
                 UpdateBanner { data, message, update, progress, update_manual_code }
                 match tab() {
                     Tab::Home => rsx! { HomeTab { data, message, tab, editor_date } },
@@ -2990,7 +3144,7 @@ fn App() -> Element {
                     }
                 }
             }
-            nav {
+            nav { aria_label: "التنقل الرئيسي",
                 for (t, label, icon) in tabs {
                     button {
                         class: if tab() == t { "sel" } else { "" },
@@ -3185,7 +3339,7 @@ fn HomeTab(
             match &rec {
                 Some(r) if r.in_time.is_some() => rsx! {
                     div { class: "hero-row",
-                        div { class: "ring",
+                        div { class: "ring", role: "img", aria_label: "أنجزت {pct}% من يوم الشغل",
                             svg { width: "128", height: "128", view_box: "0 0 128 128",
                                 circle { cx: "64", cy: "64", r: "56", fill: "none",
                                     stroke: "rgba(255,255,255,.28)", stroke_width: "8" }
@@ -3277,6 +3431,18 @@ fn HomeTab(
                 b {
                     "آخر مزامنة كاملة: "
                     "{full_sync_label}"
+                }
+                {
+                    let (age_label, stale, _) = basmety::pro::sync_age(
+                        if d.state.last_full_sync.is_empty() { &d.state.last_sync } else { &d.state.last_full_sync },
+                        today, now_mins);
+                    rsx! {
+                        br {}
+                        span { class: if stale { "sync-age stale" } else { "sync-age" },
+                            "{age_label}"
+                            if stale { " — البيانات ممكن تكون قديمة" }
+                        }
+                    }
                 }
                 br {}
                 match d.state.session_hint.as_str() {
@@ -3371,6 +3537,41 @@ fn HomeTab(
             }
         }
 
+        {
+            // v2.9 month-end forecast (labelled estimate).
+            let mut completed = 0i32;
+            let mut balance = 0i32;
+            let mut remaining_wd = 0i32;
+            let mut cur = period.0;
+            while cur <= period.1 {
+                let weekend = cur.is_friday() || (d.settings.saturday_weekend && cur.is_saturday());
+                let holiday = d.holidays.iter().any(|h| h.date == cur);
+                if !weekend && !holiday {
+                    if cur < today {
+                        if let Some(r) = d.days.get(&cur) {
+                            if r.in_time.is_some() && r.out_time.is_some() {
+                                completed += 1;
+                                balance += r.worked_minutes - d.settings.required_minutes();
+                            }
+                        }
+                    } else if cur > today {
+                        remaining_wd += 1;
+                    }
+                }
+                cur = cur.add_days(1);
+            }
+            let fc = basmety::pro::forecast(balance, completed, remaining_wd);
+            rsx! {
+                div { class: "card forecast",
+                    span { class: "pill", "توقع نهاية الفترة" }
+                    h2 { "{fc.label_ar}" }
+                    p { class: "small",
+                        "ده تقدير على نمط أيامك المكتملة لحد دلوقتي، مش رقم رسمي. "
+                        "أذوناتك المتبقية في الفترة: {perm_remaining} من {perm_total}."
+                    }
+                }
+            }
+        }
         div { class: "card",
             span { class: "pill", "{period_label_ar(period)}" }
             h2 { "ملخص الفترة" }
@@ -3513,6 +3714,46 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
             }
         })
         .collect();
+    // v2.9 visual month calendar (week starts Saturday).
+    let cal_blanks = ((period.0.weekday() + 2) % 7) as usize;
+    let mut cal_cells: Vec<(Date, String, String)> = Vec::new();
+    {
+        let mut cur = period.0;
+        while cur <= period.1 {
+            let rec = d.days.get(&cur);
+            let weekend = cur.is_friday() || (d.settings.saturday_weekend && cur.is_saturday());
+            let cls = rec.and_then(|r| r.classification_type.clone()).unwrap_or_default();
+            let (class, tag) = if holiday_names.contains_key(&cur) {
+                ("holiday", "عطلة")
+            } else if cls.contains("مأمورية") || rec.map(|r| r.status == DayStatus::Mission).unwrap_or(false) {
+                ("trip", "مأمورية")
+            } else if cls.contains("إذن") {
+                ("perm", "إذن")
+            } else if cls.contains("إجازة") || rec.map(|r| r.status == DayStatus::Leave).unwrap_or(false) {
+                ("leave", "إجازة")
+            } else if weekend {
+                ("holiday", "راحة")
+            } else if cur > today {
+                ("future", "")
+            } else if let Some(r) = rec {
+                if r.in_time.is_some() && r.out_time.is_some() {
+                    if r.late_minutes + r.early_minutes > 0 { ("deficit", "نقص") } else { ("complete", "مكتمل") }
+                } else if r.in_time.is_some() || r.out_time.is_some() {
+                    ("deficit", "ناقص")
+                } else if r.status == DayStatus::Missing {
+                    ("missing", "بدون بصمة")
+                } else {
+                    ("", "")
+                }
+            } else if cur < today {
+                ("missing", "بدون بصمة")
+            } else {
+                ("", "النهاردة")
+            };
+            cal_cells.push((cur, class.to_string(), tag.to_string()));
+            cur = cur.add_days(1);
+        }
+    }
 
     rsx! {
         div { class: "page-head",
@@ -3580,6 +3821,37 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
                 p { class: "small",
                     "ناقص بصمة دخول: {sum.missing_checkin_days} يوم • ناقص بصمة خروج: {sum.missing_checkout_days} يوم (مش غياب ومش مكتمل)"
                 }
+            }
+        }
+        div { class: "card",
+            h2 { "تقويم الفترة" }
+            p { class: "small", "دوس على أي يوم عشان تشوف تفاصيله وتصنّفه." }
+            div { class: "cal-grid", role: "grid", aria_label: "تقويم فترة الشهر",
+                for dow in ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"] {
+                    div { class: "cal-dow", "{dow}" }
+                }
+                for _ in 0..cal_blanks {
+                    div {}
+                }
+                for (date, class, tag) in cal_cells.clone() {
+                    button {
+                        class: if date == today { "cal-day {class} today" } else { "cal-day {class}" },
+                        aria_label: "{date_label_ar(date)} {tag}",
+                        onclick: move |_| editor_date.set(Some(date)),
+                        span { class: "dn num", "{date.day}" }
+                        if !tag.is_empty() {
+                            span { class: "dt", "{tag}" }
+                        }
+                    }
+                }
+            }
+            div { class: "cal-legend",
+                span { class: "lg-complete", "مكتمل" }
+                span { class: "lg-deficit", "نقص/ناقص" }
+                span { class: "lg-missing", "بدون بصمة" }
+                span { class: "lg-leave", "إجازة" }
+                span { class: "lg-trip", "مأمورية" }
+                span { "عطلة/راحة" }
             }
         }
         {
@@ -3745,7 +4017,11 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
             h2 { "الأيام" }
             p { class: "small", "دوس على أي يوم عشان تعدّل بصمته يدويًا أو تصنّفه." }
             if filtered_rows.is_empty() {
-                p { "مفيش أيام مطابقة في الفترة دي." }
+                div { class: "empty-state",
+                    div { class: "es-ic", NavIcon { name: "cal" } }
+                    h3 { "مفيش أيام مطابقة" }
+                    p { "جرّب فلتر تاني أو فترة تانية، أو زامن بصماتك من الرئيسية." }
+                }
             }
             for date in filtered_rows {
                 {
@@ -3917,7 +4193,11 @@ fn DeficitsTab(
                     }
                 }
                 if short.is_empty() {
-                    div { class: "card", p { "مفيش أيام ناقصة الفترة دي" } }
+                    div { class: "card empty-state",
+                        div { class: "es-ic", NavIcon { name: "scale" } }
+                        h3 { "مفيش أيام ناقصة الفترة دي" }
+                        p { "حضورك مظبوط لحد دلوقتي — كمّل كده." }
+                    }
                 }
                 for rec in short.clone() {
                     {
@@ -4221,7 +4501,11 @@ fn SettlementTab(
             }
         }
         if entries.is_empty() {
-            div { class: "card", p { "مفيش أيام محتاجة تسوية في الفترة دي" } }
+            div { class: "card empty-state",
+                div { class: "es-ic", NavIcon { name: "scale" } }
+                h3 { "مفيش أيام محتاجة تسوية" }
+                p { "كل أيام الفترة دي محسومة — مفيش حاجة مستنياك هنا." }
+            }
         }
         for entry in entries.clone() {
             {
@@ -4929,6 +5213,8 @@ fn RequestsTab(
     let mut location = use_signal(|| initial.location.clone());
     let mut reason = use_signal(|| initial.reason.clone());
     let mut open_only = use_signal(|| false);
+    let mut req_search = use_signal(String::new);
+    let mut req_kind_filter = use_signal(|| 0i32); // 0 الكل 1 مأمورية 2 إجازة 3 إذن
     let mut show_form = use_signal(|| prefill.is_some());
     let mut confirm_cancel_key = use_signal(String::new);
     let mut threshold = use_signal(|| d.settings.open_request_days.to_string());
@@ -4952,14 +5238,29 @@ fn RequestsTab(
         reason: reason(),
     };
     let validation = validate_draft(&draft, &d.requests.balances, &d.requests.requests, today);
+    let draft_for_save = draft.clone();
     let busy = !req_busy().is_empty();
     let pending = d.requests.pending.clone();
     let open_count = d.requests.requests.iter().filter(|r| is_open_status(&r.status)).count();
+    let q = req_search().trim().to_string();
     let rows: Vec<MyRequest> = d
         .requests
         .requests
         .iter()
         .filter(|r| !open_only() || is_open_status(&r.status))
+        .filter(|r| match req_kind_filter() {
+            1 => r.kind == RequestKind::BusinessTrip,
+            2 => r.kind == RequestKind::Leave,
+            3 => r.kind == RequestKind::TimeOff,
+            _ => true,
+        })
+        .filter(|r| {
+            q.is_empty()
+                || r.title_ar().contains(&q)
+                || r.detail.contains(&q)
+                || r.status.contains(&q)
+                || r.date.map(|x| x.to_string().contains(&q)).unwrap_or(false)
+        })
         .cloned()
         .collect();
     let pending_cancel = d.requests.pending_cancel.clone();
@@ -4972,6 +5273,10 @@ fn RequestsTab(
     // Acknowledgement is disabled while busy/submitting and until a
     // proven-complete list sync after the unknown outcome (critique 5).
     let can_ack = guard().can_acknowledge_unknown(busy);
+    let drafts_queue = basmety::pro::DraftQueue::from_json_string(
+        &AppStore::device().load_drafts_raw(),
+    )
+    .unwrap_or_default();
     let perm_period = period_containing(today, &d.settings);
     let (perm_used, perm_total, perm_remaining) =
         permission_counter(&d.days, &d.settlements, &d.settings, perm_period);
@@ -5136,7 +5441,11 @@ fn RequestsTab(
                 }
             }
             if d.requests.balances.is_empty() {
-                p { "لسه مفيش أرصدة متزامنة — دوس أيقونة المزامنة فوق وهنقرا قوائم المأموريات والإجازات والأذونات وأرصدتها من البوابة." }
+                div { class: "empty-state",
+                    div { class: "es-ic", NavIcon { name: "refresh" } }
+                    h3 { "لسه مفيش أرصدة متزامنة" }
+                    p { "دوس أيقونة المزامنة فوق وهنقرا قوائم المأموريات والإجازات والأذونات وأرصدتها من البوابة." }
+                }
             } else {
                 for b in d.requests.balances.clone() {
                     div { class: "dayrow",
@@ -5306,12 +5615,103 @@ fn RequestsTab(
             p { class: "small",
                 "الخطوة دي بتفحص نموذج البوابة وتملى وتقرا راجع بس — التقديم الفعلي بعد مراجعتك وتأكيدك الصريح."
             }
+            button {
+                class: "btn ghost",
+                onclick: move |_| {
+                    let store = AppStore::device();
+                    let mut q = basmety::pro::DraftQueue::from_json_string(&store.load_drafts_raw())
+                        .unwrap_or_default();
+                    if q.add(draft_for_save.clone()) {
+                        match store.save_drafts_raw(&q.to_json_string()) {
+                            Ok(()) => {
+                                haptic();
+                                message.set(if d.online {
+                                    "اتحفظت مسودة الطلب على جهازك — ابعته وقت ما تحب من قائمة المسودات".to_string()
+                                } else {
+                                    "أنت أوفلاين — اتحفظت المسودة، ولما النت يرجع ابعتها بتأكيدك من قائمة المسودات".to_string()
+                                });
+                                data.set(load_data());
+                            }
+                            Err(e) => message.set(save_error_ar("مسودة الطلب", &e)),
+                        }
+                    } else {
+                        message.set("المسودة دي محفوظة قبل كده بنفس البيانات".to_string());
+                    }
+                },
+                "احفظ كمسودة (تشتغل أوفلاين)"
+            }
         }
 
+        }
+
+        if !drafts_queue.is_empty() {
+            div { class: "card",
+                h2 { "مسودات محفوظة ({drafts_queue.len()})" }
+                p { class: "small",
+                    "المسودات دي على جهازك بس ولسه ما اتبعتتش للبوابة. "
+                    if d.online { "النت شغال — تقدر تبعت أي مسودة دلوقتي بعد مراجعتها." }
+                    else { "أنت أوفلاين — هتفضل محفوظة لحد ما النت يرجع وتبعتها بتأكيدك." }
+                }
+                for (idx, dr) in drafts_queue.drafts.clone().into_iter().enumerate() {
+                    div { class: "dayrow",
+                        div {
+                            div { class: "d1", "{dr.summary_ar()}" }
+                            div { class: "d2", "مسودة — لسه ما اتقدمتش" }
+                        }
+                        span { class: "tag dim", "مسودة" }
+                    }
+                    div { class: "btnrow",
+                        button {
+                            class: "btn ghost",
+                            onclick: move |_| {
+                                kind.set(dr.kind);
+                                if dr.kind == RequestKind::Leave { leave_type.set(dr.type_text.clone()); }
+                                attendance.set(dr.attendance.clone());
+                                date.set(dr.date.clone());
+                                date_to.set(dr.date_to.clone());
+                                duration.set(if dr.duration.is_empty() { "1".to_string() } else { dr.duration.clone() });
+                                location.set(dr.location.clone());
+                                reason.set(dr.reason.clone());
+                                show_form.set(true);
+                                message.set("اتفتحت المسودة في النموذج — راجعها وبعدين فحص ومراجعة قبل التقديم".to_string());
+                            },
+                            "افتح وراجع وابعت"
+                        }
+                        button {
+                            class: "btn danger",
+                            onclick: move |_| {
+                                let store = AppStore::device();
+                                let mut q = basmety::pro::DraftQueue::from_json_string(&store.load_drafts_raw())
+                                    .unwrap_or_default();
+                                q.remove(idx);
+                                match store.save_drafts_raw(&q.to_json_string()) {
+                                    Ok(()) => { message.set("اتمسحت المسودة".to_string()); data.set(load_data()); }
+                                    Err(e) => message.set(save_error_ar("مسح المسودة", &e)),
+                                }
+                            },
+                            "مسح المسودة"
+                        }
+                    }
+                }
+            }
         }
 
         div { class: "card",
             h2 { "طلباتي ({d.requests.requests.len()}) — المفتوح {open_count}" }
+            input { class: "search-box rtl", r#type: "search", value: "{req_search()}",
+                placeholder: "دوّر في طلباتك (نوع، مكان، سبب، تاريخ، حالة)…",
+                aria_label: "بحث في الطلبات",
+                oninput: move |e| req_search.set(e.value()) }
+            div { class: "kinds",
+                for (v, label) in [(0, "كل الأنواع"), (1, "مأموريات"), (2, "إجازات"), (3, "أذونات")] {
+                    button {
+                        class: if req_kind_filter() == v { "sel" } else { "" },
+                        aria_pressed: if req_kind_filter() == v { "true" } else { "false" },
+                        onclick: move |_| req_kind_filter.set(v),
+                        "{label}"
+                    }
+                }
+            }
             div { class: "kinds",
                 button {
                     class: if !open_only() { "sel" } else { "" },
@@ -5325,7 +5725,17 @@ fn RequestsTab(
                 }
             }
             if rows.is_empty() {
-                p { "مفيش طلبات ظاهرة — زامن الطلبات من البوابة الأول." }
+                div { class: "empty-state",
+                    div { class: "es-ic", NavIcon { name: "doc" } }
+                    h3 { "مفيش طلبات هنا" }
+                    p {
+                        if d.requests.requests.is_empty() {
+                            "لسه مفيش طلبات متزامنة — دوس أيقونة المزامنة فوق وهنقرا طلباتك من البوابة."
+                        } else {
+                            "مفيش طلبات مطابقة للبحث أو الفلتر ده — جرّب كلمة تانية أو امسح الفلاتر."
+                        }
+                    }
+                }
             }
             for row in rows {
                 {
@@ -5594,8 +6004,9 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
         }
 
         if slips.is_empty() {
-            div { class: "card",
-                h2 { "مفيش قسائم مرتب لسه" }
+            div { class: "card empty-state",
+                div { class: "es-ic", NavIcon { name: "wallet" } }
+                h3 { "مفيش قسائم مرتب لسه" }
                 p { "دوس أيقونة المزامنة فوق وسجّل دخولك في صفحة الجامعة لو طلبت — هنقرا القسيمة ونعرض بنودها وصافيها هنا، ونحفظها في سجل الشهور. كلمة السر ما بتعديش على التطبيق، والقسائم بتتحفظ على جهازك بس." }
             }
         }
@@ -5910,6 +6321,115 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
     }
 }
 
+// ------------------------------------------------------------ v2.9 backup
+
+/// Encrypted backup export: bundle whitelisted data files (never
+/// ERP credentials/cookies), encrypt with Ahmed's password
+/// (pro::backup_encrypt), write to exports/ and hand to shell
+/// share/save. Salt/nonce from time+counter hash.
+#[cfg(target_os = "android")]
+fn do_backup_export(password: &str, mode: &str, message: &mut Signal<String>) {
+    if password.chars().count() < 6 {
+        message.set("كلمة سر النسخة الاحتياطية لازم 6 حروف على الأقل".to_string());
+        return;
+    }
+    let store = AppStore::device();
+    let files = store.backup_bundle();
+    if files.is_empty() {
+        message.set("مفيش بيانات لسه عشان نعمل نسخة احتياطية".to_string());
+        return;
+    }
+    let bundle = Value::obj(vec![
+        ("app", Value::Str("basmety".to_string())),
+        ("versionCode", Value::Num(VERSION_CODE as f64)),
+        (
+            "files",
+            Value::Obj(
+                files
+                    .into_iter()
+                    .map(|(n, c)| (n, Value::Str(c)))
+                    .collect(),
+            ),
+        ),
+    ]);
+    let seed = format!("{}-{}", epoch_ms_now(), CMD_COUNTER.fetch_add(1, Ordering::SeqCst));
+    let h = basmety::pro::sha256(seed.as_bytes());
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&h[..16]);
+    let mut nonce = [0u8; 12];
+    nonce.copy_from_slice(&h[16..28]);
+    let cipher = basmety::pro::backup_encrypt(
+        password,
+        bundle.to_string_compact().as_bytes(),
+        &salt,
+        &nonce,
+    );
+    let (today, _, _) = today_now();
+    let filename = format!("Basmety-backup-{today}.basmety-backup");
+    let dir = store.exports_dir();
+    if std::fs::create_dir_all(&dir).is_err()
+        || std::fs::write(dir.join(&filename), &cipher).is_err()
+    {
+        message.set("مقدرناش نكتب ملف النسخة الاحتياطية على الجهاز".to_string());
+        return;
+    }
+    haptic();
+    send_cmd(
+        "export_file",
+        vec![
+            ("filename", Value::Str(filename)),
+            ("mime", Value::Str("application/octet-stream".to_string())),
+            ("mode", Value::Str(mode.to_string())),
+        ],
+    );
+    message.set("اتعملت نسخة احتياطية مشفرة — اختار هتحفظها فين، واحفظ كلمة سرها في مكان أمين".to_string());
+}
+
+/// Restore from files/import_backup.bin (picked via shell SAF).
+#[cfg(target_os = "android")]
+fn do_backup_restore(password: &str, data: &mut Signal<AppData>, message: &mut Signal<String>) {
+    let store = AppStore::device();
+    let path = store.base.join("import_backup.bin");
+    let Ok(bytes) = std::fs::read(&path) else {
+        message.set("اختار ملف النسخة الاحتياطية الأول من زر «اختيار ملف الاسترجاع»".to_string());
+        return;
+    };
+    match basmety::pro::backup_decrypt(password, &bytes) {
+        Ok(plain) => {
+            let Some(v) = std::str::from_utf8(&plain)
+                .ok()
+                .and_then(basmety::json::parse)
+            else {
+                message.set("النسخة الاحتياطية دي مش سليمة".to_string());
+                return;
+            };
+            if v.str_or("app", "") != "basmety" {
+                message.set("الملف ده مش نسخة بصمتي الاحتياطية".to_string());
+                return;
+            }
+            let files: Vec<(String, String)> = match v.get("files") {
+                Some(Value::Obj(map)) => map
+                    .iter()
+                    .filter_map(|(n, c)| c.as_str().map(|s| (n.clone(), s.to_string())))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            match store.restore_bundle(&files) {
+                Ok(n) => {
+                    let _ = std::fs::remove_file(&path);
+                    haptic();
+                    data.set(load_data());
+                    message.set(format!(
+                        "اتسترجعت النسخة الاحتياطية بنجاح ({n} ملف) — بياناتك وإعداداتك رجعت زي ما كانت"
+                    ));
+                }
+                Err(e) => message.set(e),
+            }
+        }
+        Err(e) => message.set(e),
+    }
+}
+
 // ------------------------------------------------------------ Settings
 
 #[cfg(target_os = "android")]
@@ -5952,6 +6472,9 @@ fn SettingsTab(
     let mut cred_user = use_signal(String::new);
     let mut cred_pass = use_signal(String::new);
     let mut confirm_clear_creds = use_signal(|| false);
+    let mut backup_pass = use_signal(String::new);
+    let mut restore_pass = use_signal(String::new);
+    let mut confirm_restore = use_signal(|| false);
     let saved_cred_user = std::fs::read_to_string(
         AppStore::device().bridge_dir().join("creds_status.json"),
     )
@@ -6481,7 +7004,46 @@ fn SettingsTab(
         }
 
         div { class: "card",
-            h2 { "سجل المزامنة" }
+            h2 { "نسخة احتياطية مشفرة" }
+            p { class: "small",
+                "ملف واحد مشفر بكلمة سر من اختيارك فيه بصماتك وإعداداتك وطلباتك ومرتبك ومسوداتك. "
+                "كلمة سر البوابة وكوكي الجلسة مش داخلين أبدًا. لو نسيت كلمة سر النسخة، محدش يقدر يفتحها."
+            }
+            label { class: "f", r#for: "backup-pass", "كلمة سر النسخة الاحتياطية (6 حروف على الأقل)" }
+            input { id: "backup-pass", r#type: "password", value: "{backup_pass()}",
+                autocomplete: "new-password",
+                oninput: move |e| backup_pass.set(e.value()) }
+            div { class: "btnrow",
+                button { class: "btn", onclick: move |_| do_backup_export(&backup_pass(), "save", &mut message),
+                    "احفظ نسخة احتياطية" }
+                button { class: "btn ghost", onclick: move |_| do_backup_export(&backup_pass(), "share", &mut message),
+                    "شارك نسخة احتياطية" }
+            }
+            h3 { "استرجاع نسخة احتياطية" }
+            p { class: "small", "الاسترجاع هيبدّل بيانات التطبيق الحالية باللي في النسخة (القديم بيتحفظ كنسخة .bak على الجهاز)." }
+            button { class: "btn ghost", onclick: move |_| send_cmd("import_backup", vec![]),
+                "اختيار ملف الاسترجاع" }
+            label { class: "f", r#for: "restore-pass", "كلمة سر النسخة اللي هتسترجعها" }
+            input { id: "restore-pass", r#type: "password", value: "{restore_pass()}",
+                autocomplete: "current-password",
+                oninput: move |e| restore_pass.set(e.value()) }
+            if !confirm_restore() {
+                button { class: "btn danger", onclick: move |_| confirm_restore.set(true),
+                    "استرجاع النسخة دي" }
+            } else {
+                p { "متأكد؟ بياناتك الحالية هتتبدل باللي في النسخة الاحتياطية." }
+                div { class: "btnrow",
+                    button { class: "btn danger", onclick: move |_| {
+                        confirm_restore.set(false);
+                        do_backup_restore(&restore_pass(), &mut data, &mut message);
+                    }, "أيوه، استرجع" }
+                    button { class: "btn ghost", onclick: move |_| confirm_restore.set(false), "لأ، إلغاء" }
+                }
+            }
+        }
+
+        div { class: "card",
+            h2 { "سجل المزامنة والتشخيص" }
             p { class: "small",
                 "آخر مزامنة كاملة: {full_sync_label}"
             }
@@ -6497,6 +7059,23 @@ fn SettingsTab(
             }
             if !d.state.last_sync_error.is_empty() {
                 p { " {d.state.last_sync_error}" }
+            }
+            p { class: "small",
+                if d.state.last_sync_error.is_empty() {
+                    "آخر مزامنة عدّت من غير مشاكل."
+                } else {
+                    "آخر مشكلة: البيانات القديمة محفوظة زي ما هي، والمزامنة هتتحاول تاني لوحدها."
+                }
+            }
+            button {
+                class: "btn ghost",
+                onclick: {
+                    let diag_text = d.diag.iter().rev().take(30)
+                        .map(|e| format!("{} | {} | {} | {}", e.time, e.endpoint, if e.ok { "ناجحة" } else { "فاشلة" }, e.detail))
+                        .collect::<Vec<_>>().join("\n");
+                    move |_| send_cmd("copy_text", vec![("text", Value::Str(diag_text.clone()))])
+                },
+                "انسخ سجل التشخيص"
             }
             button {
                 class: "btn ghost",

@@ -78,6 +78,13 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -491,6 +498,30 @@ object ShellBridge {
                 } catch (_: Exception) { }
             }
             "open_install_settings" -> main.post { openInstallSettings(ctx) }
+            // v2.9 professionalism package shell helpers.
+            "net_status" -> writeNetStatus(ctx)
+            "haptic" -> main.post {
+                try {
+                    val v = if (Build.VERSION.SDK_INT >= 31)
+                        (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+                    else @Suppress("DEPRECATION") ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                    if (Build.VERSION.SDK_INT >= 26)
+                        v.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE))
+                    else @Suppress("DEPRECATION") v.vibrate(18)
+                } catch (_: Exception) { }
+            }
+            "copy_text" -> main.post {
+                try {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("بصمتي", cmd.optString("text")))
+                    Toast.makeText(ctx, "اتنسخ ✓", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) { }
+            }
+            "import_backup" -> main.post {
+                val i = Intent(ctx, ImportBackupActivity::class.java)
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try { ctx.startActivity(i) } catch (_: Exception) { }
+            }
             "open_app_settings" -> main.post {
                 try {
                     val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
@@ -519,6 +550,22 @@ object ShellBridge {
         try { WebStorage.getInstance().deleteAllData() } catch (_: Exception) { }
         BridgeFiles.writeJson(ctx, "session.json", JSONObject()
             .put("hint", "login").put("url", "").put("ts", BridgeFiles.nowStamp()))
+    }
+
+    /** v2.9: connectivity + system font scale for the UI
+     *  (offline badge, font-scale support). */
+    fun writeNetStatus(ctx: Context) {
+        val online = try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+        } catch (_: Exception) { true }
+        BridgeFiles.writeJson(ctx, "net.json", JSONObject()
+            .put("online", online)
+            .put("fontScale", ctx.resources.configuration.fontScale.toDouble())
+            .put("ts", BridgeFiles.nowStamp()))
     }
 
     fun writePermStatus(ctx: Context) {
@@ -1184,6 +1231,50 @@ class ExportActivity : Activity() {
     override fun onPause() {
         super.onPause()
         if (launched) pausedOnce = true
+    }
+}
+
+/** v2.9 encrypted-backup import: user picks the .basmety-backup
+ *  file (SAF); bytes land in files/import_backup.bin and Rust
+ *  decrypts with the password Ahmed types in-app. Result bridge. */
+class ImportBackupActivity : Activity() {
+    private fun report(ok: Boolean, msg: String) {
+        BridgeFiles.writeJson(this, "import_result.json", JSONObject()
+            .put("ts", BridgeFiles.nowStamp()).put("ok", ok).put("msg", msg))
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, 42)
+        } catch (e: Exception) {
+            report(false, "مقدرناش نفتح اختيار الملفات: ${e.message}")
+            finish()
+        }
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 42) { finish(); return }
+        val uri = data?.data
+        if (resultCode == RESULT_OK && uri != null) {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw Exception("الملف فاضي")
+                if (bytes.size > 20_000_000) throw Exception("الملف كبير أوي — دي مش نسخة بصمتي الاحتياطية")
+                File(filesDir, "import_backup.bin").writeBytes(bytes)
+                report(true, "الملف وصل — اكتب كلمة سر النسخة الاحتياطية عشان نسترجعها")
+            } catch (e: Exception) {
+                report(false, "قراءة الملف فشلت: ${e.message}")
+            }
+        } else {
+            report(false, "اختيار الملف اتلغى")
+        }
+        finish()
     }
 }
 

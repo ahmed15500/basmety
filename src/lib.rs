@@ -5,6 +5,7 @@ pub mod features;
 pub mod json;
 pub mod migrate;
 pub mod pdf;
+pub mod pro;
 pub mod requests;
 pub mod salary;
 pub mod store;

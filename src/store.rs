@@ -79,6 +79,8 @@ pub struct AppState {
     /// v2.7: period-start date ("yyyy-MM-dd") the monthly-summary
     /// notification is currently scheduled for (dedupe on reschedule).
     pub monthly_summary_scheduled_for: String,
+    /// v2.9: last versionCode whose «ما الجديد» screen was shown.
+    pub last_seen_version_code: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -452,6 +454,7 @@ impl Store {
         st.forgotten_notified_on = v.str_or("forgottenNotifiedOn", "").to_string();
         st.monthly_summary_scheduled_for =
             v.str_or("monthlySummaryScheduledFor", "").to_string();
+        st.last_seen_version_code = v.i64_or("lastSeenVersionCode", 0);
         // Legacy state: lastSync was only ever stamped on success, so
         // it is the last full sync until a status says otherwise.
         if st.last_full_sync.is_empty() && !st.last_sync.is_empty() {
@@ -504,6 +507,10 @@ impl Store {
             (
                 "monthlySummaryScheduledFor",
                 Value::Str(st.monthly_summary_scheduled_for.clone()),
+            ),
+            (
+                "lastSeenVersionCode",
+                Value::Num(st.last_seen_version_code as f64),
             ),
         ]);
         self.write_atomic("state.json", &v.to_string_compact())
@@ -616,6 +623,60 @@ impl Store {
         report: &crate::migrate::MigrationReport,
     ) -> std::io::Result<()> {
         self.write_atomic("migration.json", &report.to_json().to_string_compact())
+    }
+
+    // ------------------------------------------------------------ v2.9 drafts + backup
+
+    /// Offline request drafts (JSON text owned by pro::DraftQueue).
+    pub fn load_drafts_raw(&self) -> String {
+        std::fs::read_to_string(self.base.join("drafts.json")).unwrap_or_default()
+    }
+    pub fn save_drafts_raw(&self, text: &str) -> std::io::Result<()> {
+        self.write_atomic("drafts.json", text)
+    }
+
+    /// Files included in an encrypted backup. NEVER credentials:
+    /// the ERP password lives in the Android Keystore (shell) and
+    /// session cookies in WebView storage — neither is a file here.
+    pub const BACKUP_FILES: [&'static str; 9] = [
+        "days.json", "settlements.json", "settings.json", "state.json",
+        "requests.json", "salary.json", "holidays.json", "drafts.json",
+        "diag.json",
+    ];
+
+    /// (name, contents) for every backup file that exists.
+    pub fn backup_bundle(&self) -> Vec<(String, String)> {
+        Self::BACKUP_FILES
+            .iter()
+            .filter_map(|n| {
+                std::fs::read_to_string(self.base.join(n))
+                    .ok()
+                    .map(|c| (n.to_string(), c))
+            })
+            .collect()
+    }
+
+    /// Restore a backup bundle: only whitelisted names, each must
+    /// parse as JSON; written atomically (previous kept as .bak).
+    pub fn restore_bundle(&self, files: &[(String, String)]) -> Result<usize, String> {
+        let mut n = 0;
+        for (name, content) in files {
+            if !Self::BACKUP_FILES.contains(&name.as_str()) {
+                continue;
+            }
+            if json::parse(content).is_none() {
+                return Err(format!("ملف {name} في النسخة الاحتياطية مش سليم — ما استرجعناش حاجة"));
+            }
+        }
+        for (name, content) in files {
+            if !Self::BACKUP_FILES.contains(&name.as_str()) {
+                continue;
+            }
+            self.write_atomic(name, content)
+                .map_err(|e| format!("مقدرناش نكتب {name}: {e}"))?;
+            n += 1;
+        }
+        Ok(n)
     }
 
     /// Directory Rust writes generated exports into (shell shares/saves
@@ -918,7 +979,7 @@ mod tests {
             .unwrap();
         let s = store.load_settings();
         assert!(s.bg_sync_enabled && s.forgotten_alert_enabled);
-        assert!(s.monthly_summary_enabled && s.theme_auto);
+        assert!(!s.monthly_summary_enabled && s.theme_auto);
         assert!(!s.app_lock_enabled);
         let st = store.load_state();
         assert_eq!(st.forgotten_notified_on, "");
