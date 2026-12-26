@@ -29,11 +29,11 @@ AJAR = os.path.join(SDK, "platforms/android-35/android.jar")
 JAVA = os.path.join(HOME, "workspace/tools/jdk17/bin/java")
 JAVAC = os.path.join(HOME, "workspace/tools/jdk17/bin/javac")
 JAR = os.path.join(HOME, "workspace/tools/jdk17/bin/jar")
-KOTLIN_DEPS = os.path.join(HOME, "workspace/basmety/manual-build/deps")
+KOTLIN_DEPS = os.path.join(HOME, "workspace/basmety/manual-build/deps")  # v2.10.2: back to Kotlin 2.1.10 stack of v2.9.0 (2.5.0 jump = black screen suspect)
 KEYSTORE = os.path.join(HOME, "workspace/basmety/signing/basmety-release.jks")
 SIGNING_TXT = os.path.join(HOME, "workspace/basmety/signing/SIGNING.txt")
-VERSION_CODE = 34
-VERSION_NAME = "2.9.0"
+VERSION_CODE = 40
+VERSION_NAME = "2.10.5"
 OUT_APK = os.path.join(PROJECT, f"Basmety-Rust-v{VERSION_NAME}.apk")
 USE_R8 = "--no-r8" not in sys.argv  # R8 shrink+obfuscate by default; --no-r8 = plain d8 fallback
 MAVEN = "https://dl.google.com/dl/android/maven2"
@@ -60,36 +60,36 @@ ARTIFACTS = [
     ("androidx/lifecycle", "lifecycle-process", "2.4.1", "aar"),
     ("androidx/lifecycle", "lifecycle-common", "2.5.1", "jar"),
     ("androidx/savedstate", "savedstate", "1.2.0", "aar"),
-    ("androidx/collection", "collection", "1.1.0", "jar"),
+    ("androidx/collection", "collection-jvm", "1.7.0", "jar"),
     # annotation-jvm (annotation 1.3.0 lacked OptIn; >=1.6 plain jar is
     # an empty multiplatform stub) + annotation-experimental (OptIn/
     # RequiresOptIn) — R8 errors on missing referenced classes.
     ("androidx/annotation", "annotation-jvm", "1.7.0", "jar"),
     ("androidx/annotation", "annotation-experimental", "1.4.0", "aar"),
-    ("androidx/vectordrawable", "vectordrawable", "1.1.0", "aar"),
-    ("androidx/vectordrawable", "vectordrawable-animated", "1.1.0", "aar"),
+    ("androidx/vectordrawable", "vectordrawable", "1.2.0", "aar"),
+    ("androidx/vectordrawable", "vectordrawable-animated", "1.2.0", "aar"),
     ("androidx/resourceinspection", "resourceinspection-annotation", "1.0.1", "jar"),
     ("androidx/cardview", "cardview", "1.0.0", "aar"),
     ("androidx/coordinatorlayout", "coordinatorlayout", "1.1.0", "aar"),
     ("androidx/recyclerview", "recyclerview", "1.2.1", "aar"),
     ("androidx/transition", "transition", "1.2.0", "aar"),
     ("androidx/viewpager2", "viewpager2", "1.0.0", "aar"),
-    ("androidx/dynamicanimation", "dynamicanimation", "1.0.0", "aar"),
-    ("androidx/customview", "customview", "1.1.0", "aar"),
-    ("androidx/viewpager", "viewpager", "1.0.0", "aar"),
-    ("androidx/loader", "loader", "1.0.0", "aar"),
-    ("androidx/arch/core", "core-runtime", "2.1.0", "aar"),
-    ("androidx/arch/core", "core-common", "2.1.0", "jar"),
-    ("androidx/versionedparcelable", "versionedparcelable", "1.1.1", "aar"),
-    ("androidx/tracing", "tracing", "1.0.0", "aar"),
+    ("androidx/dynamicanimation", "dynamicanimation", "1.1.0", "aar"),
+    ("androidx/customview", "customview", "1.2.0", "aar"),
+    ("androidx/viewpager", "viewpager", "1.1.0", "aar"),
+    ("androidx/loader", "loader", "1.2.0", "aar"),
+    ("androidx/arch/core", "core-runtime", "2.2.0", "aar"),
+    ("androidx/arch/core", "core-common", "2.2.0", "jar"),
+    ("androidx/versionedparcelable", "versionedparcelable", "1.2.1", "aar"),
+    ("androidx/tracing", "tracing", "1.2.0", "aar"),
     ("androidx/profileinstaller", "profileinstaller", "1.3.0", "aar"),
     ("androidx/startup", "startup-runtime", "1.1.1", "aar"),
     ("androidx/interpolator", "interpolator", "1.0.0", "aar"),
-    ("androidx/documentfile", "documentfile", "1.0.1", "aar"),
-    ("androidx/localbroadcastmanager", "localbroadcastmanager", "1.0.0", "aar"),
-    ("androidx/print", "print", "1.0.0", "aar"),
-    ("androidx/concurrent", "concurrent-futures", "1.1.0", "jar"),
-    ("androidx/exifinterface", "exifinterface", "1.3.2", "aar"),
+    ("androidx/documentfile", "documentfile", "1.1.0", "aar"),
+    ("androidx/localbroadcastmanager", "localbroadcastmanager", "1.1.0", "aar"),
+    ("androidx/print", "print", "1.1.0", "aar"),
+    ("androidx/concurrent", "concurrent-futures", "1.3.0", "jar"),
+    ("androidx/exifinterface", "exifinterface", "1.4.2", "aar"),
     # CRASH FIX round 2: transitive deps Gradle would pull but the manual
     # list omitted. Dex type check on v2.0.1 showed exactly 3 referenced-
     # but-undefined non-framework classes: SavedStateHandleSupport +
@@ -98,6 +98,7 @@ ARTIFACTS = [
     # concurrent-futures' compile dep, implemented by ResolvableFuture).
     ("androidx/lifecycle", "lifecycle-viewmodel-savedstate", "2.5.1", "aar"),
     ("com/google/guava", "listenablefuture", "1.0", "jar"),
+    # activity 1.13 / lifecycle 2.11 new transitives
 ]
 
 
@@ -138,7 +139,9 @@ def extract_aars(paths):
             os.makedirs(out, exist_ok=True)
             with zipfile.ZipFile(p) as z:
                 z.extractall(out)
-        jars.append(os.path.join(out, "classes.jar"))
+        cj = os.path.join(out, "classes.jar")
+        if os.path.exists(cj):
+            jars.append(cj)
         # libs/*.jar inside AARs (e.g. emoji2, material)
         libs = os.path.join(out, "libs")
         if os.path.isdir(libs):
@@ -187,8 +190,15 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- v2.10.3 diagnostic-first: native Arabic screen (no WebView /
+             Dioxus) is the launcher entry, so a black main UI can never
+             hide the evidence. One tap opens the real app. -->
+        <activity android:name="dev.dioxus.main.DiagnosticActivity"
+            android:exported="false" android:label="@string/app_name"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity android:name="dev.dioxus.main.CrashActivity"
-            android:exported="false" android:label="بصمتي — خطأ" />
+            android:exported="false" android:label="بصمتي — خطأ"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity android:name="dev.dioxus.main.PortalActivity"
             android:exported="false" android:label="بوابة الموظف"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
@@ -250,6 +260,18 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
             <meta-data android:name="android.appwidget.provider"
                 android:resource="@xml/widget_basmety_info" />
         </receiver>
+        <receiver android:name="dev.dioxus.main.BasmetyWidgetPunch"
+            android:exported="true" android:label="بصمتي — بصمة يدوية">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/widget_basmety_punch_info" />
+        </receiver>
+        <!-- Punch-button target: non-exported so no other app can
+             forge a manual punch broadcast. -->
+        <receiver android:name="dev.dioxus.main.BasmetyPunchReceiver"
+            android:exported="false" />
         <activity android:name="dev.dioxus.main.BasmetyWidgetConfigActivity"
             android:exported="true" android:label="تخصيص ويدجت بصمتي">
             <intent-filter>
@@ -271,32 +293,6 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-        <provider android:name="androidx.startup.InitializationProvider"
-            android:authorities="com.ahmed.basmety.androidx-startup"
-            android:exported="false" tools:node="merge"
-            xmlns:tools="http://schemas.android.com/tools">
-            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer"
-                android:value="androidx.startup" />
-            <meta-data android:name="androidx.lifecycle.ProcessLifecycleInitializer"
-                android:value="androidx.startup" />
-            <meta-data android:name="androidx.profileinstaller.ProfileInstallerInitializer"
-                android:value="androidx.startup" />
-        </provider>
-        <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver"
-            android:directBootAware="false" android:enabled="true" android:exported="true">
-            <intent-filter>
-                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
-            </intent-filter>
-        </receiver>
     </application>
 </manifest>
 """
@@ -589,6 +585,108 @@ WIDGET_LAYOUT_QUICK_SHORT = (
     .replace('android:textSize="14sp"', 'android:textSize="12sp"')
 )
 
+# «بصمة يدوية» punch widget (Ahmed, 22 Dec 2026): today's state
+# from days.json (shell ManualPunch) + one big tap button that
+# records entry, then exit, without opening the app. Same glass
+# card; green filled button, muted «تمام ✓» once the day is done
+# (drawable/text colour swapped by the shell per state).
+WIDGET_LAYOUT_PUNCH = """<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:gravity="center"
+    android:layoutDirection="rtl"
+    android:orientation="vertical"
+    android:padding="16dp">
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layoutDirection="rtl"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/basmety_kufi"
+            android:text="بصمة يدوية"
+            android:textColor="#1E4633"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/widget_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/widget_badge_bg"
+            android:fontFamily="@font/basmety_kufi"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="1dp"
+            android:paddingBottom="1dp"
+            android:text="يدوي"
+            android:textColor="#5B3BB1"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
+    <TextView
+        android:id="@+id/widget_in"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:fontFamily="@font/basmety_kufi"
+        android:gravity="center"
+        android:text="لسه ما دخلتش النهارده"
+        android:textColor="#14301F"
+        android:textSize="24sp"
+        android:textStyle="bold" />
+    <TextView
+        android:id="@+id/widget_remaining"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:fontFamily="@font/basmety_kufi"
+        android:gravity="center"
+        android:textColor="#2C5540"
+        android:textSize="13sp" />
+    <Button
+        android:id="@+id/widget_btn_punch"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/widget_btn_punch_bg"
+        android:fontFamily="@font/basmety_kufi"
+        android:text="تسجيل دخول"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+</LinearLayout>
+"""
+
+# Short/compact punch buckets, derived like the quick ones; the
+# replaced sizes are unique to this layout. Compact keeps the
+# button (the whole point) and drops the detail line in the shell.
+WIDGET_LAYOUT_PUNCH_SHORT = (
+    WIDGET_LAYOUT_PUNCH
+    .replace('android:padding="16dp"', 'android:padding="10dp"')
+    .replace('android:textSize="24sp"', 'android:textSize="20sp"')
+    .replace('android:layout_height="56dp"', 'android:layout_height="48dp"')
+    .replace('android:layout_marginTop="12dp"', 'android:layout_marginTop="8dp"')
+)
+WIDGET_LAYOUT_PUNCH_COMPACT = (
+    WIDGET_LAYOUT_PUNCH
+    .replace('android:padding="16dp"', 'android:padding="8dp"')
+    .replace('android:textSize="14sp"', 'android:textSize="11sp"')
+    .replace('android:textSize="24sp"', 'android:textSize="16sp"')
+    .replace('android:layout_height="56dp"', 'android:layout_height="44dp"')
+    .replace('android:textSize="18sp"', 'android:textSize="16sp"')
+    .replace('android:layout_marginTop="12dp"', 'android:layout_marginTop="6dp"')
+)
+
 WIDGET_INFO = """<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="180dp"
@@ -605,6 +703,16 @@ WIDGET_INFO = """<?xml version="1.0" encoding="utf-8"?>
     android:widgetCategory="home_screen" />
 """
 
+# Punch provider: same size/configure, punch layout + description
+# in the picker.
+WIDGET_INFO_PUNCH = (
+    WIDGET_INFO
+    .replace('android:initialLayout="@layout/widget_basmety"',
+             'android:initialLayout="@layout/widget_basmety_punch"')
+    .replace('android:description="@string/widget_desc"',
+             'android:description="@string/widget_desc_punch"')
+)
+
 def _glass(start, center, end):
     return ('<?xml version="1.0" encoding="utf-8"?>\n'
             '<shape xmlns:android="http://schemas.android.com/apk/res/android"'
@@ -618,8 +726,9 @@ def _glass(start, center, end):
             '    <stroke android:width="1dp" android:color="#B3FFFFFF" />\n'
             '</shape>\n')
 
-# Neutral frosted glass for five widgets; royal-lavender glass only
-# for the حالة اليوم flagship (not every widget purple).
+# Neutral frosted glass for the non-flagship widgets;
+# royal-lavender glass only for the حالة اليوم flagship (not every
+# widget purple).
 WIDGET_BG = _glass("#E6FFFFFF", "#D9F4F8EC", "#CCEDF5E2")
 WIDGET_BG_TODAY = _glass("#E8D9C6F7", "#E3E4DFF2", "#DCEAF4DE")
 WIDGET_BTN_BG = """<?xml version="1.0" encoding="utf-8"?>
@@ -627,6 +736,22 @@ WIDGET_BTN_BG = """<?xml version="1.0" encoding="utf-8"?>
     <corners android:radius="16dp" />
     <solid android:color="#F2FFFFFF" />
     <stroke android:width="1dp" android:color="#B3FFFFFF" />
+</shape>
+"""
+# Punch button: solid green while it records, muted once the day
+# is done («تمام ✓»); the shell swaps drawable + text colour.
+WIDGET_BTN_PUNCH_BG = """<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="16dp" />
+    <solid android:color="#16A34A" />
+    <stroke android:width="1dp" android:color="#66FFFFFF" />
+</shape>
+"""
+WIDGET_BTN_DONE_BG = """<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="16dp" />
+    <solid android:color="#D9E8DE" />
+    <stroke android:width="1dp" android:color="#99FFFFFF" />
 </shape>
 """
 WIDGET_BADGE_BG = """<?xml version="1.0" encoding="utf-8"?>
@@ -696,22 +821,44 @@ object CrashGuard {
             " (SDK " + Build.VERSION.SDK_INT + ")"
     }
 
+    /** v2.10.1 startup stage markers: each launch stage appends a
+     *  line to files/startup-stages.txt BEFORE the risky call, so a
+     *  native crash / hard kill still leaves Arabic diagnostics
+     *  naming the last stage reached. */
+    fun mark(ctx: Context, stage: String) {
+        try {
+            val f = File(ctx.filesDir, "startup-stages.txt")
+            val prev = if (stage == "attach") "" else try { f.readText() } catch (_: Throwable) { "" }
+            f.writeText(prev + stage + " @" + (System.currentTimeMillis() / 1000) + "\\n")
+        } catch (_: Throwable) {}
+    }
+
+    fun stages(ctx: Context): String = try {
+        File(ctx.filesDir, "startup-stages.txt").readText().trim()
+    } catch (_: Throwable) { "" }
+
+    fun record(ctx: Context, threadName: String, e: Throwable): String {
+        val sw = StringWriter()
+        e.printStackTrace(PrintWriter(sw))
+        val trace = header(ctx) + "\\nThread: " + threadName +
+            "\\nمراحل التشغيل:\\n" + stages(ctx) + "\\n" + sw.toString()
+        try { File(ctx.filesDir, "crash-java.txt").writeText(trace) } catch (_: Throwable) {}
+        return trace
+    }
+
     fun install(app: Application) {
-        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        // v2.10.1: do NOT delegate to the previous handler — the
+        // system handler is what shows the bare "keeps stopping"
+        // dialog Ahmed saw. Show our Arabic crash screen instead.
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
             try {
-                val sw = StringWriter()
-                e.printStackTrace(PrintWriter(sw))
-                val trace = header(app) + "\\nThread: " + thread.name +
-                    "\\n" + sw.toString()
-                File(app.filesDir, "crash-java.txt").writeText(trace)
+                val trace = record(app, thread.name, e)
                 val i = Intent(app, CrashActivity::class.java)
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 i.putExtra("trace", trace)
                 app.startActivity(i)
             } catch (_: Throwable) {
             }
-            try { prev?.uncaughtException(thread, e) } catch (_: Throwable) {}
             exitProcess(1)
         }
     }
@@ -763,11 +910,13 @@ class CrashApplication : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         CrashGuard.install(this)
+        CrashGuard.mark(this, "attach")
     }
     override fun onCreate() {
         super.onCreate()
-        // Phase 2: Kotlin shell bridge poller (portal/alarms/update).
-        try { ShellBridge.start(this) } catch (_: Throwable) {}
+        CrashGuard.mark(this, "application-oncreate")
+        // v2.10.4: ShellBridge.start deferred to MainActivity.onResume
+        // so nothing heavy runs before the first frame can draw.
     }
 }
 
@@ -839,6 +988,116 @@ class CrashActivity : Activity() {
         setContentView(layout)
     }
 }
+
+/** v2.10.3 diagnostic-first launcher: pure native Android (no WebView,
+ *  no Dioxus, no Rust) so it renders even when the main UI is black.
+ *  Shows startup stages from the last launch and offers: open the app,
+ *  clear crash/stage state, clear WebView cache+portal session cookies
+ *  (saved credentials in prefs are NOT touched), share diagnostics. */
+class DiagnosticActivity : Activity() {
+    private fun diagText(): String {
+        val sb = StringBuilder()
+        sb.append(CrashGuard.header(this)).append("\\n\\n")
+        val wv = try {
+            if (Build.VERSION.SDK_INT >= 26)
+                android.webkit.WebView.getCurrentWebViewPackage()?.let {
+                    it.packageName + " " + it.versionName
+                } ?: "غير معروف"
+            else "غير معروف"
+        } catch (_: Throwable) { "غير معروف" }
+        sb.append("WebView: ").append(wv).append("\\n\\n")
+        sb.append("مراحل آخر تشغيل:\\n")
+        sb.append(CrashGuard.stages(this).ifBlank { "(لا توجد مراحل مسجلة)" })
+        for (name in listOf("crash-java.txt", "crash-native.txt")) {
+            val f = File(filesDir, name)
+            if (f.exists()) {
+                sb.append("\\n\\n").append(name).append(":\\n")
+                sb.append(try { f.readText().take(3000) } catch (_: Throwable) { "" })
+            }
+        }
+        return sb.toString()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // v2.10.4 bulletproof: draw a white screen FIRST, before any
+        // file IO / WebView query / bridge work.
+        val first = TextView(this)
+        first.text = "بصمتي — شاشة تشخيص"
+        first.textSize = 22f
+        first.setTextColor(0xFF241B4D.toInt())
+        first.setBackgroundColor(0xFFFFFFFF.toInt())
+        first.setPadding(56, 72, 56, 56)
+        setContentView(first)
+        CrashGuard.mark(this, "diagnostic-open")
+        val layout = LinearLayout(this)
+        layout.orientation = LinearLayout.VERTICAL
+        layout.setPadding(56, 72, 56, 56)
+        layout.setBackgroundColor(0xFFF6F4FF.toInt())
+        val title = TextView(this)
+        title.text = "بصمتي — شاشة تشخيص"
+        title.textSize = 22f
+        title.setTextColor(0xFF241B4D.toInt())
+        title.setTypeface(null, android.graphics.Typeface.BOLD)
+        layout.addView(title)
+        val hint = TextView(this)
+        hint.text = "لو الشاشة دي ظهرت يبقى البرنامج نفسه سليم، والمشكلة في واجهة العرض. دوس «فتح بصمتي»."
+        hint.textSize = 15f
+        hint.setTextColor(0xFF4A4270.toInt())
+        layout.addView(hint)
+        val openBtn = Button(this)
+        openBtn.text = "فتح بصمتي"
+        openBtn.setOnClickListener {
+            CrashGuard.mark(this, "diagnostic-open-app")
+            startActivity(Intent().setClassName(this, "dev.dioxus.main.MainActivity"))
+        }
+        layout.addView(openBtn)
+        val clearBtn = Button(this)
+        clearBtn.text = "مسح حالة التشغيل والكراش"
+        clearBtn.setOnClickListener {
+            CrashGuard.clear(this)
+            try { File(filesDir, "startup-stages.txt").delete() } catch (_: Throwable) {}
+            Toast.makeText(this, "اتمسحت حالة التشغيل", Toast.LENGTH_SHORT).show()
+            recreate()
+        }
+        layout.addView(clearBtn)
+        val cacheBtn = Button(this)
+        cacheBtn.text = "مسح كاش الواجهة وجلسة البوابة"
+        cacheBtn.setOnClickListener {
+            try { cacheDir.deleteRecursively() } catch (_: Throwable) {}
+            try { android.webkit.WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
+            try {
+                android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                android.webkit.CookieManager.getInstance().flush()
+            } catch (_: Throwable) {}
+            Toast.makeText(this, "اتمسح الكاش والجلسة — بيانات الدخول المحفوظة زي ما هي", Toast.LENGTH_LONG).show()
+        }
+        layout.addView(cacheBtn)
+        val shareBtn = Button(this)
+        shareBtn.text = "مشاركة التشخيص"
+        shareBtn.setOnClickListener {
+            try {
+                val send = Intent(Intent.ACTION_SEND)
+                send.type = "text/plain"
+                send.putExtra(Intent.EXTRA_SUBJECT, "Basmety diagnostics")
+                send.putExtra(Intent.EXTRA_TEXT, diagText())
+                startActivity(Intent.createChooser(send, "ابعت التشخيص"))
+            } catch (_: Throwable) {
+                Toast.makeText(this, "المشاركة فشلت", Toast.LENGTH_SHORT).show()
+            }
+        }
+        layout.addView(shareBtn)
+        val tv = TextView(this)
+        tv.text = diagText()
+        tv.textSize = 12f
+        tv.setTextColor(0xFF4A4270.toInt())
+        tv.setTextIsSelectable(true)
+        val scroll = ScrollView(this)
+        scroll.addView(tv)
+        layout.addView(scroll)
+        setContentView(layout)
+    }
+}
 """
 
 
@@ -862,6 +1121,7 @@ import android.os.Bundle
 import android.webkit.WebView
 import android.view.KeyEvent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.OnBackPressedCallback
 
 abstract class WryActivity : AppCompatActivity() {
     private lateinit var mWebView: RustWebView
@@ -874,6 +1134,8 @@ abstract class WryActivity : AppCompatActivity() {
     private var nativeSuppressed = false
 
     open fun onWebViewCreate(webView: WebView) {
+        CrashGuard.mark(this, "webview-created")
+        try { webView.setBackgroundColor(0xFFF6F4FF.toInt()) } catch (_: Throwable) {}
         // v2.9: respect the system font-size setting in the WebView UI.
         try {
             val scale = resources.configuration.fontScale
@@ -915,11 +1177,60 @@ abstract class WryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 16 (targetSdk 36): predictive back is default and
+        // KEYCODE_BACK is no longer dispatched — route back through
+        // OnBackPressedDispatcher (WebView history first, else finish).
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (handleBackNavigation && ::mWebView.isInitialized && mWebView.canGoBack()) {
+                    mWebView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+        CrashGuard.mark(this, "mainactivity-oncreate")
         if (CrashGuard.checkPrevious(this)) {
             nativeSuppressed = true
             return
         }
-        try { create(this) } catch (t: Throwable) { throw RuntimeException(t) }
+        // v2.10.2 black-screen watchdog: light window bg forced, and
+        // if no WebView is attached within 6s show Arabic diagnostics
+        // on a light screen instead of a silent black window.
+        try { window.setBackgroundDrawableResource(android.R.color.white) } catch (_: Throwable) {}
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (!nativeSuppressed && !isFinishing &&
+                (!::mWebView.isInitialized || mWebView.parent == null ||
+                 !CrashGuard.stages(this).contains("rust-app-render"))) {
+                CrashGuard.mark(this, "watchdog-no-webview")
+                val tv = android.widget.TextView(this)
+                tv.text = "بصمتي ما قدرتش ترسم الواجهة\\nمراحل التشغيل:\\n" + CrashGuard.stages(this) +
+                    "\\n\\nاقفل البرنامج وافتحه تاني، ولو فضلت كده ابعت صورة الشاشة دي."
+                tv.textSize = 16f
+                tv.setTextColor(0xFF241B4D.toInt())
+                tv.setBackgroundColor(0xFFF6F4FF.toInt())
+                tv.setPadding(56, 72, 56, 56)
+                setContentView(tv)
+            }
+        }, 8000)
+        CrashGuard.mark(this, "native-create")
+        try {
+            create(this)
+            CrashGuard.mark(this, "native-create-ok")
+        } catch (t: Throwable) {
+            // v2.10.1: never rethrow into the system dialog; record
+            // Arabic diagnostics and show the crash screen directly
+            // (foreground activity, so the launch is allowed).
+            nativeSuppressed = true
+            val trace = CrashGuard.record(this, Thread.currentThread().name, t)
+            try {
+                val i = android.content.Intent(this, CrashActivity::class.java)
+                i.putExtra("trace", trace)
+                startActivity(i)
+            } catch (_: Throwable) {}
+            finish()
+        }
     }
 
     override fun onStart() {
@@ -929,6 +1240,7 @@ abstract class WryActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        try { ShellBridge.start(this) } catch (_: Throwable) {}
         ShellBridge.mainActivity = java.lang.ref.WeakReference(this)
         try { ShellBridge.onMainResume(this) } catch (_: Throwable) {}
         if (!nativeSuppressed) resume()
@@ -1092,16 +1404,23 @@ def main():
         ("layout", "widget_basmety_compact.xml", WIDGET_LAYOUT_COMPACT),
         ("layout", "widget_basmety_quick.xml", WIDGET_LAYOUT_QUICK),
         ("layout", "widget_basmety_quick_short.xml", WIDGET_LAYOUT_QUICK_SHORT),
+        ("layout", "widget_basmety_punch.xml", WIDGET_LAYOUT_PUNCH),
+        ("layout", "widget_basmety_punch_short.xml", WIDGET_LAYOUT_PUNCH_SHORT),
+        ("layout", "widget_basmety_punch_compact.xml", WIDGET_LAYOUT_PUNCH_COMPACT),
         ("xml", "widget_basmety_info.xml", WIDGET_INFO),
+        ("xml", "widget_basmety_punch_info.xml", WIDGET_INFO_PUNCH),
         ("drawable", "widget_bg.xml", WIDGET_BG),
         ("drawable", "widget_bg_today.xml", WIDGET_BG_TODAY),
         ("drawable", "widget_btn_bg.xml", WIDGET_BTN_BG),
+        ("drawable", "widget_btn_punch_bg.xml", WIDGET_BTN_PUNCH_BG),
+        ("drawable", "widget_btn_done_bg.xml", WIDGET_BTN_DONE_BG),
         ("drawable", "widget_badge_bg.xml", WIDGET_BADGE_BG),
         ("drawable", "widget_chip_bg.xml", WIDGET_CHIP_BG),
         ("font", "basmety_kufi.xml", WIDGET_FONT),
         ("values", "basmety_widget_strings.xml",
          '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
          '    <string name="widget_desc">حالة يومك وأذوناتك وطلباتك من الشاشة الرئيسية — قابل للتكبير والتصغير وتغيير المحتوى</string>\n'
+         '    <string name="widget_desc_punch">سجّل دخولك وخروجك يدويًا من الشاشة الرئيسية من غير ما تفتح التطبيق — بصمة محلية مش بتتبعت للبوابة</string>\n'
          '</resources>\n'),
     ):
         os.makedirs(os.path.join(app_res, sub), exist_ok=True)
@@ -1180,8 +1499,6 @@ def main():
     coroutines = [os.path.join(KOTLIN_DEPS, j) for j in (
         "org.jetbrains.kotlinx_kotlinx-coroutines-core-jvm_1.7.3.jar",
         "org.jetbrains.kotlinx_kotlinx-coroutines-android_1.7.3.jar",
-        # R8 keeps @NotNull/@Nullable type references; without the jar
-        # dex-check reports them referenced-but-undefined.
         "org.jetbrains_annotations_13.0.jar")]
     dex_inputs = [classes_jar, kotlin_stdlib] + jars + coroutines
     if USE_R8:
@@ -1236,6 +1553,13 @@ def main():
                 arc = "lib/" + os.path.relpath(full, jni)
                 # native libs stored uncompressed for direct mmap loading
                 z.write(full, arc, compress_type=zipfile.ZIP_STORED)
+        # v2.10.1: kotlinx-coroutines finds its Android Main
+        # dispatcher via META-INF/services; manual packaging dropped
+        # it, which can crash lifecycle/coroutine startup.
+        z.writestr("META-INF/services/kotlinx.coroutines.internal.MainDispatcherFactory",
+                   "kotlinx.coroutines.android.AndroidDispatcherFactory\n")
+        z.writestr("META-INF/services/kotlinx.coroutines.CoroutineExceptionHandler",
+                   "kotlinx.coroutines.android.AndroidExceptionPreHandler\n")
         assets = os.path.join(GEN, "app/src/main/assets")
         for root, _d, files in os.walk(assets):
             for f in files:

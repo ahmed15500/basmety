@@ -1,6 +1,6 @@
 [package]
 name = "basmety"
-version = "2.9.0"
+version = "2.10.5"
 edition = "2021"
 description = "بصمتي — Basmety attendance tracker (Rust rebuild)"
 license = "MIT"

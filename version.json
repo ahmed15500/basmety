@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/ahmed15500/basmety/releases/latest/download/Basmety.apk", "notes": "حزمة الاحتراف: عمر المزامنة وأوفلاين ومسودات طلبات، نسخة احتياطية مشفرة، تقويم شهري بصري وتوقع نهاية الشهر، بحث في الطلبات، سجل تشخيص، ما الجديد", "versionCode": 34, "versionName": "2.9.0"}
+{"apkUrl": "https://github.com/ahmed15500/basmety/releases/latest/download/Basmety.apk", "notes": "إصلاح السواد: MainActivity بداية مباشرة وبناء بلا R8", "versionCode": 40, "versionName": "2.10.5"}
