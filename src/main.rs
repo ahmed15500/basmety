@@ -557,6 +557,25 @@ button:active, .btn:active { transform: scale(.98); }
 "#;
 
 #[cfg(target_os = "android")]
+fn mark_stage(stage: &str) {
+    // v2.10.3 diagnostics: append Rust-side stages to the same file the
+    // Kotlin CrashGuard writes, so the native diagnostic screen can
+    // show exactly how far startup got (Kotlin vs Rust vs render).
+    use std::io::Write;
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/data/data/com.ahmed.basmety/files/startup-stages.txt")
+    {
+        let _ = writeln!(f, "{stage} @{epoch}");
+    }
+}
+
+#[cfg(target_os = "android")]
 fn main() {
     // Crash capture: panic=abort means a Rust panic kills the process with
     // no Java exception. Record it first; the Kotlin shell shows the file
@@ -575,7 +594,9 @@ fn main() {
         );
         let _ = std::fs::write("/data/data/com.ahmed.basmety/files/crash-native.txt", msg);
     }));
+    mark_stage("rust-main");
     if !claim_app_launch() {
+        mark_stage("rust-main-parked-duplicate-launch");
         // Activity recreated in the same process (theme/font/density
         // change or "don't keep activities"): launching again would
         // re-initialize ndk-context and panic. Park this entry thread
@@ -585,6 +606,7 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(3600));
         }
     }
+    mark_stage("rust-before-dioxus-launch");
     dioxus::launch(App);
 }
 
@@ -686,7 +708,7 @@ fn load_data() -> AppData {
 /// «تحذير»/«مقدرناش» so is_error_message keeps it as an error card.
 #[cfg(target_os = "android")]
 fn save_error_ar(what: &str, e: &std::io::Error) -> String {
-    format!("تحذير: مقدرناش نحفظ {what} على الجهاز ({e}) — اللي شايفه ممكن ما يكونش اتحفظ")
+    format!("مقدرناش نحفظ {what} ({e})")
 }
 
 /// Append an extra line to the current message (deduped).
@@ -1494,16 +1516,16 @@ fn process_bridge(
             });
             message.set(match save_err {
                 Some(e) => e,
-                None => format!("اتحدّثت الإجازات الرسمية من الموقع الرسمي — {}", fmt_count_ar(parsed.len() as i64, ("إجازة", "إجازتين", "إجازات", "إجازة"))),
+                None => format!("اتحدّثت الإجازات الرسمية — {}", fmt_count_ar(parsed.len() as i64, ("إجازة", "إجازتين", "إجازات", "إجازة"))),
             });
         } else {
             store.add_diag(DiagEntry {
                 time: stamp.clone(),
                 endpoint: "تحديث الإجازات الرسمية".to_string(),
                 ok: false,
-                detail: format!("الصفحة مرجعتش إجازات كفاية ({} ) — فضلنا على القائمة المدمجة", parsed.len()),
+                detail: format!("الصفحة مرجعتش إجازات كفاية ({}) — فضلنا على القائمة المدمجة", parsed.len()),
             });
-            message.set("مقدرناش نقرا الإجازات من الموقع الرسمي — فضلنا على القائمة المدمجة الموثقة".to_string());
+            message.set("مقدرناش نقرا الإجازات من الموقع الرسمي — فضلنا على القائمة المدمجة.".to_string());
         }
         changed = true;
     }
@@ -1551,7 +1573,7 @@ fn process_bridge(
                 }
                 SalaryParse::Login => {
                     salary.last_error =
-                        "جلسة البوابة انتهت — سجّل دخولك في البوابة وبعدين زامن المرتب تاني".into();
+                        "جلسة البوابة انتهت — سجّل دخولك وزامن تاني.".into();
                     let save_err = store.save_salary(&salary).err();
                     store.add_diag(DiagEntry {
                         time: stamp.clone(),
@@ -1632,9 +1654,9 @@ fn process_bridge(
             } else if locked() {
                 let err = v.str_or("error", "").trim().to_string();
                 lock_error.set(if err.is_empty() {
-                    "مقدرناش نتحقق من البصمة — جرّب تاني".to_string()
+                    "مقدرناش نتحقق من البصمة. جرّب تاني.".to_string()
                 } else {
-                    format!("مقدرناش نفتح بالبصمة: {err} — جرّب تاني")
+                    format!("مقدرناش نفتح بالبصمة: {err}. جرّب تاني.")
                 });
             }
         }
@@ -1804,7 +1826,7 @@ fn process_request_result(
                     } else {
                         let diag = diagnostics_summary(result);
                         incomplete.push(format!(
-                            "أرصدة {} ما اتأكدتش من صفحة النموذج{}",
+                            "أرصدة {} ما اتأكدتش{}",
                             kind.map(|k| k.label_ar()).unwrap_or("الطلبات"),
                             if diag.is_empty() {
                                 String::new()
@@ -1864,7 +1886,7 @@ fn process_request_result(
                         guard.set(g);
                         review.set(None);
                         resolution = Some(format!(
-                            "اتأكدنا من القائمة — طلبك {} بتاريخ {} وحالته «{}» موجود فعلًا، ما تقدّمش تاني",
+                            "طلبك {} بتاريخ {} وحالته «{}» موجود في القائمة — ما تقدّمش تاني.",
                             row.title_ar(),
                             row.date.map(|d| d.to_string()).unwrap_or_default(),
                             row.status
@@ -1895,10 +1917,10 @@ fn process_request_result(
                         let verdict = req.resolve_pending_cancel(&rows, true);
                         resolution = Some(match verdict {
                             CancelVerify::VerifiedGone | CancelVerify::VerifiedCancelled => {
-                                "اتأكدنا من القائمة — الطلب اللي لغيته مش موجود/ملغي فعلًا".to_string()
+                                "الطلب اللي لغيته مش موجود في القائمة.".to_string()
                             }
                             CancelVerify::StillPresent => {
-                                "تحذير: الطلب اللي حاولت تلغيه لسه ظاهر في القائمة — الإلغاء ما تمش، جرّب من البوابة".to_string()
+                                "الطلب لسه ظاهر في القائمة — الإلغاء ما تمش، جرّب من البوابة.".to_string()
                             }
                             CancelVerify::Unproven => {
                                 "نتيجة الإلغاء لسه مش معروفة — زامن تاني واتأكد من القائمة".to_string()
@@ -1960,7 +1982,7 @@ fn process_request_result(
                 // User sees ONE short line; the diagnostic detail
                 // lives behind «تفاصيل» and in the sync log.
                 req.last_error =
-                    "المزامنة ما كملتش — بياناتك القديمة زي ما هي. جرّب تاني.".into();
+                    "المزامنة ما كملتش — بياناتك زي ما هي. جرّب تاني.".into();
                 req.last_error_details = reasons.join("؛ ");
                 // Silent sync: partial error stays in
                 // req.last_error/details + diag (shown in place on
@@ -2030,7 +2052,7 @@ fn process_request_result(
                 match g.mark_prepared(&wrapper.str_or("jobId", "")) {
                     Ok(()) => {
                         guard.set(g);
-                        message.set("النموذج اتفحص واتملا واتقرا راجع — راجع القيم ودوس تأكيد التقديم لو صح".into());
+                        message.set("راجع القيم، ولو صح دوس تأكيد التقديم.".into());
                     }
                     Err(e) => {
                         outcome.ok = false;
@@ -2042,7 +2064,7 @@ fn process_request_result(
                 let mut g = guard();
                 g.cancel_prepared();
                 guard.set(g);
-                message.set("في حاجة وقفت التقديم قبل ما يتبعت — شوف شاشة المراجعة".into());
+                message.set("في حاجة وقفت التقديم — شوف شاشة المراجعة.".into());
             }
             review.set(Some(ReviewState {
                 draft: current.draft,
@@ -2069,7 +2091,7 @@ fn process_request_result(
             let mut g = guard();
             match draft {
                 None => {
-                    message.set("نتيجة تقديم من غير طلب معروف — زامن الطلبات واتأكد من القائمة".into());
+                    message.set("زامن الطلبات واتأكد من القائمة.".into());
                 }
                 Some(draft) => {
                     // Verified ONLY by a genuinely new row vs the
@@ -2087,7 +2109,7 @@ fn process_request_result(
                         g.mark_outcome(SubmitOutcome::Verified);
                         review.set(None);
                         message.set(format!(
-                            "اتقدّم واتأكدنا من القائمة — {} بتاريخ {} وحالته «{}»",
+                            "اتقدّم — {} بتاريخ {} وحالته «{}».",
                             row.title_ar(),
                             row.date.map(|d| d.to_string()).unwrap_or_default(),
                             row.status
@@ -2115,7 +2137,7 @@ fn process_request_result(
                             outcome.blockers.join("؛ ")
                         };
                         message.set(format!(
-                            "الطلب ما اتقدّمش (Apply ما اتداسش) — {why}. عدّل وجرّب تاني براحتك."
+                            "الطلب ما اتقدّمش — {why}. عدّل وجرّب تاني."
                         ));
                         store.add_diag(DiagEntry {
                             time: stamp.clone(),
@@ -2133,7 +2155,7 @@ fn process_request_result(
                         req.submit_snapshot = None;
                         g.mark_outcome(SubmitOutcome::NotSubmitted);
                         message.set(format!(
-                            "البوابة رفضت الطلب وما ظهرش في القائمة الكاملة — رسالتها: {}",
+                            "البوابة رفضت الطلب — رسالتها: {}",
                             alerts.join("؛ ")
                         ));
                         store.add_diag(DiagEntry {
@@ -2150,8 +2172,8 @@ fn process_request_result(
                         }
                         g.mark_outcome(SubmitOutcome::Unknown);
                         message.set(
-                            "دوسنا Apply بس مقدرناش نتأكد من القائمة — النتيجة مش معروفة. \
-                             ما تقدّمش تاني؛ زامن الطلبات أو افتح قائمة البوابة واتأكد بنفسك الأول."
+                            "اتقدّم الطلب بس مقدرناش نتأكد من القائمة. \
+                             ما تقدّمش تاني؛ زامن الطلبات واتأكد من القائمة الأول."
                                 .into(),
                         );
                         store.add_diag(DiagEntry {
@@ -2191,11 +2213,11 @@ fn process_request_result(
                     req.pending_cancel = None;
                     message.set(match error.as_str() {
                         "NO_CANCEL_ACTION" => format!(
-                            "مفيش زر إلغاء ظاهر للطلب ده في قائمة البوابة — الإلغاء من البوابة نفسها: {}",
+                            "مفيش زر إلغاء للطلب ده في البوابة: {}",
                             kind.list_url()
                         ),
                         "ROW_AMBIGUOUS" => {
-                            "لقينا أكتر من طلب مطابق في القائمة — ما لغيناش حاجة عشان ما نغلطش. الغيه من البوابة بنفسك.".into()
+                            "في أكتر من طلب مطابق — ما لغيناش حاجة. الغيه من البوابة.".into()
                         }
                         "ROW_NOT_FOUND" => {
                             "الطلب مش ظاهر في القائمة دلوقتي — زامن الطلبات واتأكد".into()
@@ -2213,16 +2235,16 @@ fn process_request_result(
                         let verdict = req.resolve_pending_cancel(&rows, after_complete);
                         message.set(match verdict {
                             CancelVerify::VerifiedGone => {
-                                "اتلغى واتأكدنا من القائمة الكاملة — الطلب مش موجود خلاص".into()
+                                "اتلغى — الطلب مش موجود في القائمة.".into()
                             }
                             CancelVerify::VerifiedCancelled => {
-                                "اتلغى واتأكدنا من القائمة الكاملة — حالة الطلب بقت ملغي".into()
+                                "اتلغى — حالة الطلب بقت ملغي.".into()
                             }
                             CancelVerify::StillPresent => {
-                                "تحذير: اتداس إلغاء بس الطلب لسه ظاهر في القائمة الكاملة — الإلغاء ما تمش، جرّب من البوابة بنفسك".into()
+                                "الطلب لسه ظاهر في القائمة — الإلغاء ما تمش، جرّب من البوابة.".into()
                             }
                             CancelVerify::Unproven => {
-                                "اتداس إلغاء بس مقدرناش نقرا القائمة كاملة بعدها — النتيجة مش معروفة، زامن الطلبات واتأكد بنفسك قبل أي محاولة تانية".into()
+                                "مقدرناش نقرا القائمة بعد الإلغاء — زامن الطلبات واتأكد قبل أي محاولة تانية.".into()
                             }
                         });
                         store.add_diag(DiagEntry {
@@ -2236,7 +2258,7 @@ fn process_request_result(
                         });
                     } else {
                         message.set(
-                            "اتداس إلغاء بس مفيش سجل إلغاء معلّق نقارن بيه — زامن الطلبات واتأكد من حالة الطلب بنفسك".into(),
+                            "زامن الطلبات واتأكد من حالة الطلب.".into(),
                         );
                     }
                 }
@@ -2247,7 +2269,7 @@ fn process_request_result(
                         pc.phase = "unknown".into();
                     }
                     message.set(
-                        "مقدرناش نعرف الإلغاء اتداس ولا لأ — النتيجة مش معروفة. زامن الطلبات واتأكد من حالة الطلب قبل أي محاولة تانية.".into(),
+                        "نتيجة الإلغاء مش معروفة — زامن الطلبات واتأكد من حالة الطلب.".into(),
                     );
                 }
             }
@@ -2282,7 +2304,7 @@ fn mark_entered_on_system(store: &AppStore, draft: &RequestDraft) -> Option<Stri
     if let Some(s) = settlements.get_mut(&date) {
         s.entered_on_system = true;
         if let Err(e) = store.save_settlements(&settlements) {
-            err = Some(save_error_ar("علامة «دخلته على السيستم»", &e));
+            err = Some(save_error_ar("علامة «دخلته على البوابة»", &e));
         }
     }
     let whole_day = (draft.kind == RequestKind::BusinessTrip && draft.attendance == "يوم")
@@ -2527,13 +2549,13 @@ fn startup(data: &AppData, message: &mut Signal<String>) {
     let mut pending_notes: Vec<String> = Vec::new();
     if let Some(p) = &reqs.pending {
         pending_notes.push(format!(
-            "تحذير: في تقديم نتيجته مش معروفة ({}) — ما تقدّمش تاني قبل ما تزامن الطلبات وتتأكد من القائمة",
+            "في تقديم نتيجته مش معروفة ({}) — ما تقدّمش تاني قبل ما تتأكد من القائمة.",
             p.draft.summary_ar()
         ));
     }
     if reqs.pending_cancel.is_some() {
         pending_notes.push(
-            "تحذير: في إلغاء طلب نتيجته مش معروفة — زامن الطلبات واتأكد من حالة الطلب قبل أي محاولة إلغاء تانية"
+            "في إلغاء نتيجته مش معروفة — زامن الطلبات واتأكد من حالة الطلب."
                 .to_string(),
         );
     }
@@ -2858,6 +2880,13 @@ fn NavIcon(name: &'static str) -> Element {
 #[cfg(target_os = "android")]
 #[component]
 fn App() -> Element {
+    {
+        static RENDER_MARKED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !RENDER_MARKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            mark_stage("rust-app-render");
+        }
+    }
     let mut tab = use_signal(|| Tab::Home);
     let mut show_more = use_signal(|| false);
     let mut data = use_signal(load_data);
@@ -3019,7 +3048,7 @@ fn App() -> Element {
                     div { class: "card lock-wrap",
                         img { src: format!("data:image/png;base64,{LOGO_B64}"), alt: "بصمتي" }
                         h2 { "بصمتي مقفول" }
-                        p { class: "small", "افتح ببصمتك أو رمز قفل الموبايل عشان تشوف بصماتك وبياناتك." }
+                        p { class: "small", "افتح ببصمتك أو رمز الموبايل." }
                         if !lock_error().is_empty() {
                             p { class: "alert bad", role: "alert", "{lock_error()}" }
                         }
@@ -3078,7 +3107,7 @@ fn App() -> Element {
                 }
                 if !data().online {
                     div { class: "offline-badge", role: "status",
-                        "أنت أوفلاين دلوقتي — كل الشاشات شغالة من آخر بيانات متزامنة، والطلبات الجديدة هتتحفظ مسودات لحد ما النت يرجع."
+                        "أنت أوفلاين — البيانات من آخر مزامنة."
                     }
                 }
                 if data().state.last_seen_version_code < VERSION_CODE
@@ -3086,13 +3115,13 @@ fn App() -> Element {
                 {
                     div { class: "card whatsnew", role: "dialog", aria_label: "ما الجديد في بصمتي",
                         span { class: "pill", "ما الجديد في {VERSION_NAME}" }
-                        h2 { "بصمتي بقى أذكى وأوضح" }
+                        h2 { "الجديد في النسخة دي" }
                         ul {
-                            li { "عمر آخر مزامنة ظاهر على طول، وبادج واضح لو أنت أوفلاين." }
-                            li { "مسودات طلبات أوفلاين: اكتب طلبك من غير نت وابعه بعد تأكيدك لما يرجع." }
-                            li { "نسخة احتياطية مشفرة بكلمة سر تصدّرها وتسترجعها على أي تليفون." }
-                            li { "تقويم شهري بصري بألوان الحضور والإجازة والمأمورية والإذن، وتوقع تقديري لآخر الشهر." }
-                            li { "بحث وفلترة في الطلبات، وسجل تشخيص بلغة بسيطة قابل للنسخ." }
+                            li { "وقت آخر مزامنة ظاهر على طول." }
+                            li { "مسودات طلبات من غير نت، تُرسل بتأكيدك لما يرجع." }
+                            li { "نسخة احتياطية مشفرة بكلمة سر." }
+                            li { "تقويم شهري ملوّن وتوقع لآخر الشهر." }
+                            li { "بحث في الطلبات وسجل تشخيص قابل للنسخ." }
                         }
                         button {
                             class: "btn",
@@ -3104,7 +3133,7 @@ fn App() -> Element {
                                 let _ = store.save_state(&st);
                                 data.set(load_data());
                             },
-                            "تمام، فهمت"
+                            "تمام"
                         }
                     }
                 }
@@ -3190,7 +3219,7 @@ fn UpdateBanner(
     let dismissed = data().state.update_dismissed_code;
     let show = update()
         .as_ref()
-        .map(|u| update_banner_visible(u.version_code, dismissed, update_manual_code()))
+        .map(|u| update_banner_visible(u.version_code, VERSION_CODE, dismissed, update_manual_code()))
         .unwrap_or(false);
     rsx! {
         if show {
@@ -3303,8 +3332,8 @@ fn HomeTab(
     rsx! {
         if !d.settings.period_set {
             div { class: "card warn",
-                h2 { "شهرك بيبدأ يوم كام؟" }
-                p { "كل موظف في الجامعة فترة شهره بتبدأ وتنتهي في أيام مختلفة. بصمتي دلوقتي حاسب بالشهر الميلادي (1–31) — ظبّط بداية ونهاية فترتك عشان ملخص الفترة وعدّاد الأذونات يبقوا صح." }
+                h2 { "ظبّط فترة شهرك" }
+                p { "الحساب دلوقتي بالشهر الميلادي (1–31). ظبّط بداية ونهاية فترتك عشان الملخص والأذونات يبقوا صح." }
                 button {
                     class: "btn",
                     onclick: move |_| tab.set(Tab::Settings),
@@ -3377,12 +3406,12 @@ fn HomeTab(
                         p { "دخلت بعد آخر ميعاد للدخول {fmt_hm12(d.settings.latest_entry)} — التأخير {fmt_minutes_ar(r.late_minutes)}" }
                     }
                     if r.manual_entry {
-                        p { class: "small", "دي بصمة يدوية محلية (يدوي) — شغالة من غير سيستم، ولو المزامنة جابت البصمة الرسمية هتحل محلها." }
+                        p { class: "small", "بصمة يدوي — لو المزامنة جابت الرسمية هتحل محلها." }
                     }
                 },
                 Some(r) if r.missing_checkin => rsx! {
                     h2 { "ناقص بصمة دخول" }
-                    p { "عندك بصمة خروج النهاردة من غير بصمة دخول — راجع يومك أو صنّفه، ده مش يوم غياب." }
+                    p { "بصمة خروج من غير دخول — راجع اليوم أو صنّفه." }
                 },
                 Some(r) if r.classification_type.is_some() => rsx! {
                     h2 { "يومك النهاردة" }
@@ -3398,7 +3427,7 @@ fn HomeTab(
                 },
             }
             if let Some(p) = &reminder_plan {
-                p { class: "small", "تذكير الانصراف مضبوط الساعة {fmt_hm12(p.remind_at)} (قبل المستهدف بـ{d.settings.reminder_lead_min} دقيقة)" }
+                p { class: "small", "تذكير الانصراف: {fmt_hm12(p.remind_at)}" }
             }
         }
 
@@ -3446,13 +3475,13 @@ fn HomeTab(
                 }
                 br {}
                 match d.state.session_hint.as_str() {
-                    "alive" => "جلسة البوابة شغالة — المزامنة هتقرا على طول.",
-                    "login" => "جلسة البوابة انتهت — سجّل دخولك مرة واحدة من الزر تحت.",
-                    _ => "سجّل دخول البوابة مرة واحدة — كلمة السر في صفحة الجامعة نفسها، التطبيق ما بيستلمهاش.",
+                    "alive" => "جلسة البوابة شغالة.",
+                    "login" => "جلسة البوابة انتهت — سجّل دخولك.",
+                    _ => "سجّل دخول البوابة — كلمة السر بتتكتب في صفحة الجامعة.",
                 }
                 if d.state.last_sync_status == "partial" {
                     br {}
-                    "آخر محاولة كانت مزامنة جزئية ({fmt_last_sync_ar(&d.state.last_partial_sync)}) — مش محسوبة مزامنة كاملة."
+                    "آخر محاولة كانت مزامنة جزئية ({fmt_last_sync_ar(&d.state.last_partial_sync)})."
                 }
                 if !d.state.last_sync_error.is_empty() {
                     br {}
@@ -3491,15 +3520,15 @@ fn HomeTab(
             div { class: "card warn",
                 if missing_count > 0 {
                     h2 { "{fmt_days_ar(missing_count as i64)} من غير بصمة" }
-                    p { "أيام شغل مفيهاش بصمة ومحتاجة تصنيف (إجازة بنوعها أو مأمورية بمكانها) عشان التنبيه يقف وتتسجل صح." }
+                    p { "صنّفها إجازة أو مأمورية عشان تتسجل صح." }
                 }
                 if missing_checkin_count > 0 {
                     h2 { "{fmt_days_ar(missing_checkin_count as i64)} ناقص بصمة دخول" }
-                    p { "في خروج متسجل من غير دخول — دي مش أيام غياب، محتاجة مراجعة أو تسوية." }
+                    p { "خروج من غير دخول — محتاجة مراجعة أو تسوية." }
                 }
                 if missing_checkout_count > 0 {
                     h2 { "{fmt_days_ar(missing_checkout_count as i64)} ناقص بصمة خروج" }
-                    p { "في دخول متسجل من غير خروج في أيام فاتت — اليوم مش مكتمل ومحتاج مراجعة أو تسوية." }
+                    p { "دخول من غير خروج — محتاجة مراجعة أو تسوية." }
                 }
                 button {
                     class: "btn",
@@ -3566,7 +3595,7 @@ fn HomeTab(
                     span { class: "pill", "توقع نهاية الفترة" }
                     h2 { "{fc.label_ar}" }
                     p { class: "small",
-                        "ده تقدير على نمط أيامك المكتملة لحد دلوقتي، مش رقم رسمي. "
+                        "تقدير، مش رقم رسمي. "
                         "أذوناتك المتبقية في الفترة: {perm_remaining} من {perm_total}."
                     }
                 }
@@ -3605,7 +3634,7 @@ fn HomeTab(
             }
             if sum.missing_checkin_days > 0 || sum.missing_checkout_days > 0 {
                 p { class: "small",
-                    "في الفترة دي: {sum.missing_checkin_days} يوم ناقص بصمة دخول • {sum.missing_checkout_days} يوم ناقص بصمة خروج (مش محسوبين غياب ولا مكتملين)"
+                    "ناقص بصمة دخول: {sum.missing_checkin_days} يوم • ناقص بصمة خروج: {sum.missing_checkout_days} يوم"
                 }
             }
             p { class: "small",
@@ -3786,7 +3815,7 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
         div { class: "card",
             div { class: "big-pct", span { class: "num", "{completion_pct}%" } }
             div { class: "big-pct-sub",
-                "اشتغلت {fmt_minutes_ar(sum.worked_minutes)} من {fmt_minutes_ar(required_minutes)} مطلوبة لحد النهاردة"
+                "اشتغلت {fmt_minutes_ar(sum.worked_minutes)} من {fmt_minutes_ar(required_minutes)} لحد النهاردة"
             }
             div { class: "progress", div { style: "width: {completion_pct}%" } }
             div { class: "chips",
@@ -3819,13 +3848,12 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
             }
             if sum.missing_checkin_days > 0 || sum.missing_checkout_days > 0 {
                 p { class: "small",
-                    "ناقص بصمة دخول: {sum.missing_checkin_days} يوم • ناقص بصمة خروج: {sum.missing_checkout_days} يوم (مش غياب ومش مكتمل)"
+                    "ناقص بصمة دخول: {sum.missing_checkin_days} يوم • ناقص بصمة خروج: {sum.missing_checkout_days} يوم"
                 }
             }
         }
         div { class: "card",
             h2 { "تقويم الفترة" }
-            p { class: "small", "دوس على أي يوم عشان تشوف تفاصيله وتصنّفه." }
             div { class: "cal-grid", role: "grid", aria_label: "تقويم فترة الشهر",
                 for dow in ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"] {
                     div { class: "cal-dow", "{dow}" }
@@ -3923,7 +3951,7 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
                 div { class: "card",
                     h2 { "رسوم الفترة" }
                     if worked_svg.is_empty() && totals_svg.is_empty() {
-                        p { "مفيش بيانات كفاية للرسوم في الفترة دي لسه — زامن بصماتك الأول." }
+                        p { "مفيش بيانات كفاية للرسوم في الفترة دي." }
                     } else {
                         h3 { "ساعات الشغل مقابل المستهدف لكل يوم" }
                         div { class: "chart", dangerous_inner_html: "{worked_svg}" }
@@ -3938,7 +3966,7 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
                 div { class: "card",
                     h2 { "تصدير إكسل" }
                     p { class: "small",
-                        "ملف Excel حقيقي (.xlsx) بيتولّد جوه التطبيق: ملخص + حضور الفترة دي + التسوية + الطلبات + المرتب، بعناوين عربي واتجاه يمين لشمال."
+                        "ملخص وحضور الفترة والتسوية والطلبات والمرتب."
                     }
                     if export_confirm().is_empty() {
                         div { class: "btnrow",
@@ -3966,7 +3994,7 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
                             }
                         }
                         p { class: "small",
-                            "أو صدّر PDF للحضور والتسوية بس — من غير أي بيانات مرتب، فمش محتاج تأكيد المرتب."
+                            "PDF: حضور وتسوية بس، من غير مرتب."
                         }
                         div { class: "btnrow",
                             button {
@@ -3982,7 +4010,7 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
                         }
                     } else {
                         p { class: "alert warn", role: "alert",
-                            "تنبيه: ملف الإكسل هيشمل قسائم المرتب كاملة بصافيها وبنودها، مش الحضور بس. متأكد إنك عايز تصدّره؟"
+                            "الملف هيشمل قسائم المرتب كاملة. متأكد؟"
                         }
                         div { class: "btnrow",
                             button {
@@ -4015,12 +4043,11 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
         }
         div { class: "card",
             h2 { "الأيام" }
-            p { class: "small", "دوس على أي يوم عشان تعدّل بصمته يدويًا أو تصنّفه." }
             if filtered_rows.is_empty() {
                 div { class: "empty-state",
                     div { class: "es-ic", NavIcon { name: "cal" } }
                     h3 { "مفيش أيام مطابقة" }
-                    p { "جرّب فلتر تاني أو فترة تانية، أو زامن بصماتك من الرئيسية." }
+                    p { "جرّب فلتر أو فترة تانية." }
                 }
             }
             for date in filtered_rows {
@@ -4181,22 +4208,22 @@ fn DeficitsTab(
             DeficitSeg::Short => rsx! {
                 div { class: if remaining == 0 { "card bad" } else { "card good" },
                     h2 { "بنك الأذونات — {period_label_ar(period)}" }
-                    p { "أذونات الفترة: 2 بس — كل إذن بيغطي لحد ساعتين (120 دقيقة) من جزء واحد (دخول أو خروج)." }
+                    p { "إذنان في الفترة، كل إذن ساعتين على دخول أو خروج." }
                     p { "استخدمت: {bank.used} • فاضل: {remaining} • اتغطى: {fmt_minutes_ar(bank.covered_minutes)}" }
                     p { class: "small",
-                        "التأخير بيتحسب من بعد {fmt_hm12(d.settings.latest_entry)} بس (الدخول {fmt_hm12(d.settings.shift_start)}–{fmt_hm12(d.settings.latest_entry)} مرن)، "
-                        "والمشي بدري من نقصان الـ{d.settings.required_hours} ساعات من دخولك الفعلي."
+                        "التأخير بيتحسب من بعد {fmt_hm12(d.settings.latest_entry)}، "
+                        "والمشي بدري من نقصان {d.settings.required_hours} ساعات من دخولك."
                     }
                     p { "إجمالي نقص الفترة: {fmt_minutes_ar(total_short)} — {fmt_days_ar(short.len() as i64)} ناقصة" }
                     if remaining == 0 && !short.is_empty() {
-                        p { "بنك الأذونات خلص الفترة دي — أي نقص جديد مش هيتغطى بإذن، فكّر في مأمورية أو إجازة من شاشة التسوية." }
+                        p { "الأذونات خلصت الفترة دي — النقص الجديد محتاج مأمورية أو إجازة." }
                     }
                 }
                 if short.is_empty() {
                     div { class: "card empty-state",
                         div { class: "es-ic", NavIcon { name: "scale" } }
                         h3 { "مفيش أيام ناقصة الفترة دي" }
-                        p { "حضورك مظبوط لحد دلوقتي — كمّل كده." }
+                        p { "حضورك مظبوط لحد دلوقتي." }
                     }
                 }
                 for rec in short.clone() {
@@ -4214,7 +4241,7 @@ fn DeficitsTab(
                                     p { "دخلت بعد آخر ميعاد للدخول {fmt_hm12(d.settings.latest_entry)}" }
                                 }
                                 if rec.missing_checkin {
-                                    p { class: "alert warn", "ناقص بصمة دخول — في خروج من غير دخول، فاليوم مش غياب ومش مكتمل. سوّيه بإذن دخول أو مأمورية من التسوية، أو راجع البصمة يدويًا." }
+                                    p { class: "alert warn", "ناقص بصمة دخول — سوّيه بإذن أو مأمورية، أو راجع البصمة يدويًا." }
                                     div { class: "btnrow",
                                         button {
                                             class: "btn ghost",
@@ -4232,7 +4259,7 @@ fn DeficitsTab(
                                     }
                                 }
                                 if rec.missing_checkout {
-                                    p { class: "alert warn", "ناقص بصمة خروج — في دخول من غير خروج في يوم فات، فاليوم مش مكتمل. سوّيه بإذن خروج أو مأمورية من التسوية، أو راجع البصمة يدويًا." }
+                                    p { class: "alert warn", "ناقص بصمة خروج — سوّيه بإذن أو مأمورية، أو راجع البصمة يدويًا." }
                                     div { class: "btnrow",
                                         button {
                                             class: "btn ghost",
@@ -4266,8 +4293,8 @@ fn DeficitsTab(
                 div { class: "card",
                     h2 { "أيام بدون بصمة" }
                     p { class: "small",
-                        "دي أيام شغل (مش يوم راحة ومش إجازة رسمية) ومفيهاش بصمة خالص. "
-                        "صنّف كل يوم — إجازة بنوعها أو مأمورية بمكانها — عشان التنبيه يقف ويتسجل صح في ملخص الشهر."
+                        "أيام شغل من غير بصمة. "
+                        "صنّف كل يوم إجازة أو مأمورية."
                     }
                     if missing.is_empty() {
                         p { "مفيش أيام ناقصة تصنيف" }
@@ -4367,12 +4394,12 @@ fn SuggestionRow(
             p {
                 "مقترح: {label} — {fmt_minutes_ar(minutes)}"
                 if minutes > 120 {
-                    "  الإذن بيغطي ساعتين بس، هيتبقى {fmt_minutes_ar(minutes - 120)} مش متغطية."
+                    "  هيتبقى {fmt_minutes_ar(minutes - 120)} من غير تغطية."
                 }
             }
             match state {
                 PartState::Permission => rsx! {
-                    p { "معلّم عندك بس إنك استخدمت {label} لليوم ده — ده مش تقديم في البوابة." }
+                    p { "علامة محلية بس — مش تقديم في البوابة." }
                     button {
                         class: "btn ghost",
                         onclick: move |_| {
@@ -4393,8 +4420,8 @@ fn SuggestionRow(
                         "تراجع — شيل العلامة المحلية"
                     }
                 },
-                PartState::Mission => rsx! { p { "اتسوّت بمأمورية من شاشة التسوية — الإذن مش مستخدم هنا" } },
-                PartState::Leave => rsx! { p { "اليوم متسوّي إجازة من شاشة التسوية" } },
+                PartState::Mission => rsx! { p { "اتسوّت بمأمورية." } },
+                PartState::Leave => rsx! { p { "اليوم متسوّي إجازة." } },
                 PartState::Pending => rsx! {
                     button {
                         class: "btn",
@@ -4416,13 +4443,13 @@ fn SuggestionRow(
                                     Part::Evening => rec.permission_exit = true,
                                 }
                                 match store.save_days(&days) {
-                                    Ok(()) => message.set(format!("اتعلّم عندك بس إنك استخدمت {label} ليوم {date} — ده مش تقديم، متنساش تقدمه فعليًا في البوابة")),
+                                    Ok(()) => message.set(format!("اتعلّم عندك بس — متنساش تقدمه في البوابة.")),
                                     Err(e) => message.set(save_error_ar("علامة الإذن المحلية", &e)),
                                 }
                                 data.set(load_data());
                             }
                         },
-                        if remaining > 0 { "علّم عندي بس إني استخدمت {label} (مش تقديم)" } else { "الأذونات خلصت" }
+                        if remaining > 0 { "علّم عندي بس (مش تقديم)" } else { "الأذونات خلصت" }
                     }
                 },
             }
@@ -4474,9 +4501,9 @@ fn SettlementTab(
             span { class: "pill", "{period_label_ar(period)}" }
             h2 { "تسوية آخر الشهر" }
             p { class: "small",
-                "كل يوم ناقص بيتقسم جزئين: صباحي (تأخير بعد {fmt_hm12(d.settings.latest_entry)}) ومسائي (مشي بدري). "
-                "سوّي كل جزء بإذن (لحد 120 دقيقة، وعدد الأذونات 2 بس في الفترة) أو مأمورية، أو اليوم كله إجازة. "
-                "التسوية دي تخطيط وتسجيل عندك — التقديم الفعلي بيتم في البوابة، وعلّم «دخلته على السيستم» لما تقدمه."
+                "اليوم الناقص جزئين: صباحي ومسائي. "
+                "سوّي كل جزء بإذن أو مأمورية، أو اليوم كله إجازة. "
+                "التسوية عندك بس — التقديم الفعلي في البوابة."
             }
             div { class: "chips",
                 div { class: "chip",
@@ -4495,7 +4522,7 @@ fn SettlementTab(
             if pending_total > 0 {
                 p { "لسه في {fmt_minutes_ar(pending_total)} مش متسوية الفترة دي." }
             } else if unsettled > 0 {
-                p { "في أيام ناقصها بصمة ومقدار نقصها مش معروف — محتاجة تسوية صريحة تحت." }
+                p { "في أيام ناقصها بصمة ومحتاجة تسوية تحت." }
             } else if !entries.is_empty() {
                 p { "كل الأيام الناقصة متسوية" }
             }
@@ -4504,7 +4531,7 @@ fn SettlementTab(
             div { class: "card empty-state",
                 div { class: "es-ic", NavIcon { name: "scale" } }
                 h3 { "مفيش أيام محتاجة تسوية" }
-                p { "كل أيام الفترة دي محسومة — مفيش حاجة مستنياك هنا." }
+                p { "كل أيام الفترة دي محسومة." }
             }
         }
         for entry in entries.clone() {
@@ -4532,7 +4559,7 @@ fn SettlementTab(
                         }
                         if entry.morning_need > 0 || entry.missing_checkin {
                             if entry.missing_checkin {
-                                p { "الصباحي: ناقص بصمة دخول — مقدار النقص مش معروف، التسوية هنا باختيار صريح (إذن/مأمورية) مش بصفر دقائق" }
+                                p { "الصباحي: ناقص بصمة دخول" }
                             } else {
                                 p { "الصباحي (تأخير): {fmt_minutes_ar(entry.morning_need)}"
                                     if entry.morning_pending > 0 { " — لسه {fmt_minutes_ar(entry.morning_pending)}" }
@@ -4543,7 +4570,7 @@ fn SettlementTab(
                         }
                         if entry.evening_need > 0 || entry.missing_checkout {
                             if entry.missing_checkout {
-                                p { "المسائي: ناقص بصمة خروج — مقدار النقص مش معروف، التسوية هنا باختيار صريح (إذن/مأمورية) مش بصفر دقائق" }
+                                p { "المسائي: ناقص بصمة خروج" }
                             } else {
                                 p { "المسائي (مشي بدري): {fmt_minutes_ar(entry.evening_need)}"
                                     if entry.evening_pending > 0 { " — لسه {fmt_minutes_ar(entry.evening_pending)}" }
@@ -4587,9 +4614,9 @@ fn SettlementTab(
                                         return;
                                     }
                                     message.set(if was {
-                                        "اتشالت تسوية اليوم كله إجازة — دوس نفس الزر تاني لو عايز ترجعها".to_string()
+                                        "اتشالت تسوية اليوم كله إجازة.".to_string()
                                     } else {
-                                        "اتسوّى اليوم كله إجازة عندك — دي تسوية محلية، التقديم الفعلي في البوابة".to_string()
+                                        "اتسوّى اليوم كله إجازة عندك — التقديم في البوابة.".to_string()
                                     });
                                 },
                                 if st.whole_day_leave { "اليوم كله إجازة — دوس للإلغاء" } else { "اليوم كله إجازة" }
@@ -4601,7 +4628,7 @@ fn SettlementTab(
                                         message.set(e);
                                     }
                                 },
-                                if st.entered_on_system { "دخلته على السيستم — دوس للإلغاء" } else { "علّم إني دخلته على السيستم" }
+                                if st.entered_on_system { "دخلته على البوابة — دوس للإلغاء" } else { "علّم إني دخلته على البوابة" }
                             }
                         }
                     }
@@ -4661,7 +4688,7 @@ fn InstrumentPicker(
     };
     rsx! {
         if whole_day_leave {
-            p { class: "small", "اليوم متسوّي إجازة يوم كامل — اختيار أي تسوية للجزء ده هيلغي إجازة اليوم الكامل." }
+            p { class: "small", "أي تسوية للجزء ده هتلغي إجازة اليوم الكامل." }
         }
         div { class: "kinds", role: "group",
             aria_label: if part == Part::Morning { "تسوية الجزء الصباحي" } else { "تسوية الجزء المسائي" },
@@ -4690,7 +4717,7 @@ fn InstrumentPicker(
                     onclick: move |_| {
                         confirm_inst.set(None);
                         apply(inst);
-                        message.set("اتلغت إجازة اليوم الكامل واتسوّى الجزء بالاختيار الجديد — تقدر ترجع تختار «اليوم كله إجازة» تحت".to_string());
+                        message.set("اتلغت إجازة اليوم الكامل واتسوّى الجزء.".to_string());
                     },
                     "أيوه، إلغاء إجازة اليوم الكامل"
                 }
@@ -4798,7 +4825,7 @@ fn DayEditor(
                 }
             }
             div { class: "card",
-                p { class: "small", "اليوم ده عندك بصمة ولا محتاج تصنيف؟ اختار واحدة — مش الاتنين." }
+                p { class: "small", "اختار: بصمة ولا تصنيف؟" }
                 div { class: "seg", role: "group", aria_label: "نوع تسجيل اليوم",
                     button {
                         class: if mode() == "punch" { "sel" } else { "" },
@@ -4814,13 +4841,12 @@ fn DayEditor(
                     }
                 }
                 if mode().is_empty() {
-                    p { class: "small", "اختار فوق عشان تكمل." }
                 }
                 if mode() == "punch" {
                     p { class: "small",
-                        "اكتب وقت الدخول والخروج زي ما بصمت فعليًا (مثال 08:15). الخروج ممكن تسيبه فاضي لو لسه ما خرجتش. "
-                        "دي بصمة يدوية محلية لمتابعتك انت، مش تسجيل رسمي في السيستم ومش بتتبعت للبوابة. لو المزامنة جابت البصمة الرسمية هتحل محل اليدوية."
-                        if has_classification { " حفظ البصمة هيلغي تصنيف اليوم الحالي." }
+                        "اكتب وقت الدخول والخروج (مثال 08:15). الخروج ممكن يفضل فاضي. "
+                        "بصمة يدوي لمتابعتك بس، مش تسجيل رسمي. الرسمية لو جت هتحل محلها."
+                        if has_classification { " حفظ البصمة هيلغي التصنيف الحالي." }
                     }
                     div { class: "row2",
                         div {
@@ -4857,8 +4883,8 @@ fn DayEditor(
                 }
                 if mode() == "classify" {
                     p { class: "small",
-                        "اختار نوع التصنيف بنفسك — مفيش نوع مختار جاهز."
-                        if has_punch { " حفظ التصنيف هيمسح أوقات البصمة المسجلة لليوم ده عندك (المزامنة تقدر ترجع بصمة البوابة)." }
+                        "اختار نوع التصنيف."
+                        if has_punch { " حفظ التصنيف هيمسح أوقات البصمة المسجلة لليوم ده." }
                     }
                     div { class: "kinds", role: "group", aria_label: "نوع التصنيف",
                         for k in CLASSIFY_KINDS {
@@ -4871,14 +4897,14 @@ fn DayEditor(
                         }
                     }
                     label { class: "f", r#for: "day-note",
-                        if is_mission { "روحت فين؟ (لازم تكتب المكان)" }
+                        if is_mission { "المكان (مطلوب)" }
                         else if kind() == "إجازة أخرى" || kind() == "أخرى" { "اكتب النوع / ملحوظة" }
                         else { "ملحوظة (اختياري)" }
                     }
                     input { id: "day-note", class: "rtl", r#type: "text", value: "{note()}",
                         oninput: move |e| note.set(e.value()) }
                     if is_mission && note().trim().is_empty() {
-                        p { class: "field-err", "للمأمورية لازم تكتب روحت فين." }
+                        p { class: "field-err", "للمأمورية لازم تكتب المكان." }
                     }
                 }
                 if !error().is_empty() {
@@ -4931,7 +4957,7 @@ fn DayEditor(
                                     return;
                                 }
                                 if kind() == "مأمورية" && note().trim().is_empty() {
-                                    error.set("للمأمورية لازم تكتب روحت فين".to_string());
+                                    error.set("للمأمورية لازم تكتب المكان".to_string());
                                     return;
                                 }
                                 let rec = days.entry(date).or_insert_with(|| DayRecord::new(date));
@@ -4976,7 +5002,7 @@ fn DayEditor(
                         }
                     } else {
                         p { class: "alert warn", role: "alert",
-                            "متأكد؟ هيمسح التسجيل الحالي لليوم ده، وتقدر تتراجع بعدها على طول من نفس الشاشة."
+                            "متأكد؟ تقدر تتراجع بعدها من نفس الشاشة."
                         }
                         div { class: "btnrow",
                             button {
@@ -5003,7 +5029,7 @@ fn DayEditor(
                                         enrich(rec, &settings, &holidays, &BTreeSet::new(), today);
                                     }
                                     match store.save_days(&days) {
-                                        Ok(()) => message.set("اتمسح تسجيل اليوم — تقدر تتراجع من المحرر".to_string()),
+                                        Ok(()) => message.set("اتمسح تسجيل اليوم.".to_string()),
                                         Err(e) => message.set(save_error_ar("مسح تسجيل اليوم", &e)),
                                     }
                                     data.set(load_data());
@@ -5062,10 +5088,10 @@ fn ReviewCard(
                 }
             }
             div { class: if state.ready && state.outcome.ok { "card good" } else { "card warn" },
-            span { class: "pill", "الطلب مقفول للتعديل أثناء المراجعة" }
+            span { class: "pill", "مقفول للتعديل أثناء المراجعة" }
             h2 { " {state.draft.summary_ar()}" }
             if !state.ready {
-                p { "بنفتح البوابة، نفحص النموذج، نملاه، ونقراه راجع — لسه ما اتقدّمش أي حاجة…" }
+                p { "بنفحص نموذج البوابة — لسه ما اتقدّمش حاجة…" }
             } else {
                 h3 { "اللي اخترته" }
                 for (label, value) in state.draft.review_lines() {
@@ -5075,7 +5101,7 @@ fn ReviewCard(
                     }
                 }
                 if !state.outcome.readback_lines.is_empty() {
-                    h3 { "اللي اتقرا راجع من نموذج البوابة نفسه" }
+                    h3 { "اللي في نموذج البوابة" }
                     for (label, value) in state.outcome.readback_lines.clone() {
                         div { class: "dayrow",
                             div { class: "d1", "{label}" }
@@ -5088,15 +5114,15 @@ fn ReviewCard(
                 }
                 if state.outcome.ok {
                     p { class: "small",
-                        "لو دوست تأكيد، هنرجع للبوابة نملا نفس القيم ونتأكد إنها مطابقة للمراجعة دي، "
-                        "وبعدين ندوس زر التقديم في البوابة مرة واحدة بس ونقرا قائمة طلباتك للتحقق. مفيش إعادة تلقائية أبدًا."
+                        "بالتأكيد، هنملا نفس القيم في البوابة ونتأكد إنها مطابقة، "
+                        "وبعدين نقدّم مرة واحدة ونتحقق من القائمة. مفيش إعادة تلقائية."
                     }
                 }
             }
             if phase == SubmitPhase::Submitting {
-                p { "بيتم التقديم والتحقق من القائمة دلوقتي — ما تقفلش التطبيق…" }
+                p { "بيتم التقديم… ما تقفلش التطبيق." }
             } else if phase == SubmitPhase::Unknown {
-                p { "نتيجة التقديم ده مش معروفة — ما تقدّمش تاني قبل ما تتأكد من القائمة (زامن الطلبات)." }
+                p { "النتيجة مش معروفة — ما تقدّمش تاني قبل ما تتأكد من القائمة." }
             }
             if state.ready && state.outcome.ok && phase == SubmitPhase::Prepared {
                 button {
@@ -5134,7 +5160,7 @@ fn ReviewCard(
                             // Persisted pending exists but nothing was
                             // sent: surface honestly, do not send.
                             message.set(
-                                "تحذير: التقديم اتسجل محليًا بس التأكيد اترفض — ما اتبعتش حاجة للبوابة، زامن الطلبات واتأكد قبل أي محاولة"
+                                "التأكيد اترفض وما اتبعتش حاجة للبوابة — زامن الطلبات واتأكد قبل أي محاولة."
                                     .to_string(),
                             );
                             data.set(load_data());
@@ -5166,11 +5192,11 @@ fn ReviewCard(
                         guard.set(g);
                         review.set(None);
                     },
-                    "رجوع للتعديل — إلغاء المراجعة دي من غير تقديم"
+                    "رجوع للتعديل"
                 }
                 p { class: "small",
-                    "الرجوع للتعديل بيلغي فحص البوابة ده؛ أي تعديل بعدها هيحتاج فحص ومراجعة من جديد، "
-                    "عشان اللي يتقدّم يكون هو اللي راجعته بالظبط."
+                    "الرجوع بيلغي الفحص ده، وأي تعديل هيحتاج فحص ومراجعة من جديد، "
+                    "عشان يتقدّم اللي راجعته بالظبط."
                 }
             }
             }
@@ -5319,8 +5345,8 @@ fn RequestsTab(
                 }
                 p { "{p.draft.summary_ar()} — بدأ {p.started_at}" }
                 p { class: "small",
-                    "ممكن يكون وصل للبوابة وممكن لأ. ما تقدّمش نفس الطلب تاني قبل ما تتأكد: "
-                    "زامن الطلبات من هنا أو افتح قائمة البوابة وشوفه بنفسك."
+                    "ما تقدّمش نفس الطلب تاني قبل ما تتأكد: "
+                    "زامن الطلبات أو شوفه في قائمة البوابة."
                 }
                 button {
                     class: "btn",
@@ -5334,7 +5360,7 @@ fn RequestsTab(
                 }
                 if !can_ack {
                     p { class: "small",
-                        "زر التأكيد هيتفتح بعد مزامنة كاملة مثبتة للطلبات وانت مش في نص عملية — عشان ما نقرّش بنتيجة مجهولة من غير ما نشوف القائمة."
+                        "زر التأكيد هيتفتح بعد مزامنة كاملة للطلبات."
                     }
                 }
                 button {
@@ -5363,7 +5389,7 @@ fn RequestsTab(
                         }
                         guard.set(g);
                         review.set(None);
-                        message.set("تمام — اتشال تنبيه النتيجة المجهولة بعد تأكيدك".to_string());
+                        message.set("اتشال تنبيه النتيجة المجهولة.".to_string());
                         data.set(load_data());
                     },
                     "اتأكدت من القائمة بنفسي"
@@ -5375,8 +5401,8 @@ fn RequestsTab(
             div { class: "card bad",
                 h2 { "في إلغاء نتيجته مش معروفة" }
                 p { class: "small",
-                    "إلغاء طلب {pc.kind.label_ar()} بدأ {pc.started_at} ونتيجته لسه مش محسومة. "
-                    "الدوس على إلغاء مش معناه إنه اتلغى — زامن الطلبات واتأكد من حالة الطلب في القائمة قبل أي محاولة إلغاء تانية."
+                    "إلغاء طلب {pc.kind.label_ar()} بدأ {pc.started_at} ونتيجته مش معروفة. "
+                    "زامن الطلبات واتأكد من حالة الطلب قبل أي محاولة إلغاء تانية."
                 }
                 button {
                     class: "btn",
@@ -5404,7 +5430,7 @@ fn RequestsTab(
                             g.cancel_prepared();
                             guard.set(g);
                             review.set(None);
-                            message.set("اتلغى الانتظار — لو البوابة لسه مفتوحة ارجع منها".to_string());
+                            message.set("اتلغى الانتظار.".to_string());
                         },
                         "إلغاء الانتظار"
                     }
@@ -5444,7 +5470,7 @@ fn RequestsTab(
                 div { class: "empty-state",
                     div { class: "es-ic", NavIcon { name: "refresh" } }
                     h3 { "لسه مفيش أرصدة متزامنة" }
-                    p { "دوس أيقونة المزامنة فوق وهنقرا قوائم المأموريات والإجازات والأذونات وأرصدتها من البوابة." }
+                    p { "زامن من فوق عشان نقرا أرصدتك من البوابة." }
                 }
             } else {
                 for b in d.requests.balances.clone() {
@@ -5467,8 +5493,8 @@ fn RequestsTab(
             p { class: "small",
                 match d.state.session_hint.as_str() {
                     "alive" => "جلسة البوابة شغالة",
-                    "login" => "جلسة البوابة انتهت — المزامنة هتطلب تسجيل دخولك في صفحة الجامعة",
-                    _ => "كلمة السر بتتكتب في صفحة الجامعة نفسها — التطبيق ما بيستلمهاش ولا بيحفظها",
+                    "login" => "جلسة البوابة انتهت — سجّل دخولك.",
+                    _ => "كلمة السر بتتكتب في صفحة الجامعة.",
                 }
             }
         }
@@ -5481,11 +5507,11 @@ fn RequestsTab(
             }
             if perm_remaining <= 0 {
                 p { class: "alert warn", role: "alert",
-                    "مفيش أذونات متبقية في الفترة دي حسب حساب بصمتي — راجع تسويتك قبل ما تقدّم إذن جديد."
+                    "مفيش أذونات متبقية في الفترة دي."
                 }
             }
             if prefill.is_some() {
-                p { class: "small", "اتعبّى كبداية من الناقص/التسوية — راجعه وعدّل براحتك قبل المراجعة." }
+                p { class: "small", "اتعبّى من الناقص/التسوية — راجعه قبل المراجعة." }
             }
             div { class: "seg",
                 for (k, label) in [
@@ -5522,7 +5548,7 @@ fn RequestsTab(
                             }
                         }
                     }
-                    p { class: "small", "«يوم» = المدة بالأيام، وبصمة دخول/خروج = المدة بالساعات." }
+                    p { class: "small", "«يوم» بالأيام، والبصمة بالساعات." }
                 },
                 RequestKind::Leave => rsx! {
                     div { class: "f", "نوع الإجازة" }
@@ -5549,7 +5575,7 @@ fn RequestsTab(
                             }
                         }
                     }
-                    p { class: "small", "الإذن ساعتين على البصمة، والحد إذنان في الشهر — مفيش حقول وقت في البوابة." }
+                    p { class: "small", "الإذن ساعتين، والحد إذنان في الشهر." }
                 },
             }
             label { class: "f", r#for: "req-date",
@@ -5562,8 +5588,8 @@ fn RequestsTab(
                 button { onclick: move |_| date.set(today.add_days(1).to_string()), "بكرة" }
             }
             if kind() == RequestKind::Leave {
-                label { class: "f", r#for: "req-date-to", "تاريخ النهاية (سيبه فاضي لو يوم واحد)" }
-                DatePicker { id: "req-date-to", value: date_to, today, placeholder: "يوم واحد — من غير نهاية", allow_clear: true }
+                label { class: "f", r#for: "req-date-to", "تاريخ النهاية (اختياري)" }
+                DatePicker { id: "req-date-to", value: date_to, today, placeholder: "يوم واحد", allow_clear: true }
                 if let Some(days) = draft.leave_days() {
                     if days > 0 { p { class: "small", "المدة: {fmt_days_ar(days)}" } }
                 }
@@ -5574,7 +5600,7 @@ fn RequestsTab(
                 }
                 input { id: "req-duration", r#type: "number", value: "{duration()}",
                     oninput: move |e| duration.set(e.value()) }
-                label { class: "f", r#for: "req-location", "روحت فين؟ (المكان — مطلوب)" }
+                label { class: "f", r#for: "req-location", "المكان (مطلوب)" }
                 input { id: "req-location", class: "rtl", r#type: "text", value: "{location()}",
                     placeholder: "مثال: معهد الحوكمة",
                     oninput: move |e| location.set(e.value()) }
@@ -5613,7 +5639,7 @@ fn RequestsTab(
                 "فحص ومراجعة قبل التقديم ←"
             }
             p { class: "small",
-                "الخطوة دي بتفحص نموذج البوابة وتملى وتقرا راجع بس — التقديم الفعلي بعد مراجعتك وتأكيدك الصريح."
+                "فحص بس — التقديم بعد مراجعتك وتأكيدك."
             }
             button {
                 class: "btn ghost",
@@ -5626,9 +5652,9 @@ fn RequestsTab(
                             Ok(()) => {
                                 haptic();
                                 message.set(if d.online {
-                                    "اتحفظت مسودة الطلب على جهازك — ابعته وقت ما تحب من قائمة المسودات".to_string()
+                                    "اتحفظت المسودة على جهازك.".to_string()
                                 } else {
-                                    "أنت أوفلاين — اتحفظت المسودة، ولما النت يرجع ابعتها بتأكيدك من قائمة المسودات".to_string()
+                                    "أنت أوفلاين — اتحفظت المسودة.".to_string()
                                 });
                                 data.set(load_data());
                             }
@@ -5638,7 +5664,7 @@ fn RequestsTab(
                         message.set("المسودة دي محفوظة قبل كده بنفس البيانات".to_string());
                     }
                 },
-                "احفظ كمسودة (تشتغل أوفلاين)"
+                "احفظ كمسودة"
             }
         }
 
@@ -5648,9 +5674,9 @@ fn RequestsTab(
             div { class: "card",
                 h2 { "مسودات محفوظة ({drafts_queue.len()})" }
                 p { class: "small",
-                    "المسودات دي على جهازك بس ولسه ما اتبعتتش للبوابة. "
-                    if d.online { "النت شغال — تقدر تبعت أي مسودة دلوقتي بعد مراجعتها." }
-                    else { "أنت أوفلاين — هتفضل محفوظة لحد ما النت يرجع وتبعتها بتأكيدك." }
+                    "المسودات على جهازك ولسه ما اتبعتتش. "
+                    if d.online { "تقدر تبعت أي مسودة بعد مراجعتها." }
+                    else { "أنت أوفلاين — هتفضل محفوظة لحد ما النت يرجع." }
                 }
                 for (idx, dr) in drafts_queue.drafts.clone().into_iter().enumerate() {
                     div { class: "dayrow",
@@ -5673,7 +5699,7 @@ fn RequestsTab(
                                 location.set(dr.location.clone());
                                 reason.set(dr.reason.clone());
                                 show_form.set(true);
-                                message.set("اتفتحت المسودة في النموذج — راجعها وبعدين فحص ومراجعة قبل التقديم".to_string());
+                                message.set("اتفتحت المسودة — راجعها قبل التقديم.".to_string());
                             },
                             "افتح وراجع وابعت"
                         }
@@ -5699,7 +5725,7 @@ fn RequestsTab(
         div { class: "card",
             h2 { "طلباتي ({d.requests.requests.len()}) — المفتوح {open_count}" }
             input { class: "search-box rtl", r#type: "search", value: "{req_search()}",
-                placeholder: "دوّر في طلباتك (نوع، مكان، سبب، تاريخ، حالة)…",
+                placeholder: "ابحث في طلباتك…",
                 aria_label: "بحث في الطلبات",
                 oninput: move |e| req_search.set(e.value()) }
             div { class: "kinds",
@@ -5730,9 +5756,9 @@ fn RequestsTab(
                     h3 { "مفيش طلبات هنا" }
                     p {
                         if d.requests.requests.is_empty() {
-                            "لسه مفيش طلبات متزامنة — دوس أيقونة المزامنة فوق وهنقرا طلباتك من البوابة."
+                            "لسه مفيش طلبات متزامنة — زامن من فوق."
                         } else {
-                            "مفيش طلبات مطابقة للبحث أو الفلتر ده — جرّب كلمة تانية أو امسح الفلاتر."
+                            "مفيش طلبات مطابقة — جرّب كلمة تانية."
                         }
                     }
                 }
@@ -5834,14 +5860,14 @@ fn RequestsTab(
                                 }
                             }
                             if is_open && !row.has_cancel {
-                                p { class: "small", "الإلغاء مش ظاهر كزر في قائمة البوابة للطلب ده." }
+                                p { class: "small", "مفيش زر إلغاء للطلب ده في البوابة." }
                                 button {
                                     class: "btn ghost",
                                     onclick: move |_| send_cmd("open_portal", vec![
                                         ("mode", Value::Str("browse".to_string())),
                                         ("url", Value::Str(row_kind.list_url())),
                                     ]),
-                                    "افتح قائمة البوابة (بيفتح برّه التطبيق)"
+                                    "افتح قائمة البوابة"
                                 }
                             }
                         }
@@ -5853,8 +5879,8 @@ fn RequestsTab(
         div { class: "card",
             h2 { "تذكير الطلبات المفتوحة" }
             p { class: "small",
-                "لو طلب فضل «فتح»/قيد الانتظار أكتر من عدد الأيام ده، هنبعتلك تنبيه "
-                "(من غير تكرار، وبنحترم ساعات الهدوء)."
+                "لو طلب فضل قيد المراجعة أكتر من كده، هنبعتلك تنبيه "
+                "(بنحترم ساعات الهدوء)."
             }
             div { class: "row2",
                 div {
@@ -6007,7 +6033,7 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
             div { class: "card empty-state",
                 div { class: "es-ic", NavIcon { name: "wallet" } }
                 h3 { "مفيش قسائم مرتب لسه" }
-                p { "دوس أيقونة المزامنة فوق وسجّل دخولك في صفحة الجامعة لو طلبت — هنقرا القسيمة ونعرض بنودها وصافيها هنا، ونحفظها في سجل الشهور. كلمة السر ما بتعديش على التطبيق، والقسائم بتتحفظ على جهازك بس." }
+                p { "زامن من فوق عشان نقرا قسيمتك من البوابة. كلمة السر بتتكتب في صفحة الجامعة." }
             }
         }
 
@@ -6068,7 +6094,7 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
                             }
                         }
                         if hidden {
-                            p { class: "small", "المرتب والاسم والرقم الوظيفي مخفيين — دوس العين عشان تظهرهم، وهيتخفوا تاني لما تسيب الشاشة." }
+                            p { class: "small", "البيانات مخفية — دوس العين عشان تظهرها." }
                         } else if !slip.employee_name.is_empty() || !slip.employee_id.is_empty() {
                             p { class: "small",
                                 "{slip.employee_name}"
@@ -6078,7 +6104,7 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
                             }
                         }
                         if !slip.period_known {
-                            p { class: "small", "الشهر مش مكتوب بوضوح في صفحة البوابة — القسيمة محفوظة بتاريخ المزامنة." }
+                            p { class: "small", "شهر القسيمة مش واضح — محفوظة بتاريخ المزامنة." }
                         }
                     }
                     button {
@@ -6157,7 +6183,7 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
                                 }
                             }
                             if diff.line_diffs.is_empty() {
-                                p { class: "small", "البنود زي الشهر اللي قبله بالظبط." }
+                                p { class: "small", "البنود زي الشهر اللي قبله." }
                             }
                         }
                     }
@@ -6168,7 +6194,7 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
         if !slips.is_empty() && latest_confirmed.is_none() {
             div { class: "card warn",
                 span { class: "pill", "تقدير الفترة الحالية" }
-                p { "القسيمة المحفوظة شهرها مش مؤكد من صفحة البوابة، فمش هنبني عليها تقدير ولا مقارنة — زامِن المرتب من صفحة القسيمة نفسها عشان الشهر يتأكد." }
+                p { "شهر القسيمة مش مؤكد، فمفيش تقدير — زامِن من صفحة القسيمة." }
             }
         }
         if let Some(latest) = latest_confirmed.clone() {
@@ -6184,7 +6210,7 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
                             }
                             p { class: "small",
                                 "الأساس صافي {est.base_label} = {money(Some(est.base_net))}، "
-                                "معدّل بحضورك المحلي في فترة {period_label_ar(period)} لحد النهاردة."
+                                "معدّل بحضورك في فترة {period_label_ar(period)} لحد النهاردة."
                             }
                             for adj in est.adjustments.iter() {
                                 div { class: "money-row",
@@ -6196,7 +6222,7 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
                                 }
                             }
                             if est.adjustments.is_empty() {
-                                p { class: "small", "مفيش تعديلات حضور معروفة لحد دلوقتي في الفترة دي." }
+                                p { class: "small", "مفيش تعديلات حضور لحد دلوقتي." }
                             }
                             h3 { "افتراضات التقدير" }
                             for a in est.assumptions.iter() {
@@ -6246,7 +6272,6 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
                         }
                     }
                 }
-                p { class: "small", "دوس على أي شهر عشان تشوف قسيمته فوق." }
             }
         }
 
@@ -6278,7 +6303,7 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
                     }
                 }
                 p { class: "small",
-                    "أو صدّر PDF للحضور والتسوية بس — من غير أي بيانات مرتب، فمش محتاج تأكيد المرتب."
+                    "PDF: حضور وتسوية بس، من غير مرتب."
                 }
                 div { class: "btnrow",
                     button {
@@ -6295,9 +6320,9 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
             } else {
                 p { class: "alert warn", role: "alert",
                     if hidden {
-                        "تنبيه: المرتب مخفي على الشاشة، بس ملف الإكسل هيشمل قسائم المرتب كاملة بصافيها وبنودها. متأكد إنك عايز تصدّره؟"
+                        "المرتب مخفي هنا، بس الملف هيشمل القسائم كاملة. متأكد؟"
                     } else {
-                        "تنبيه: ملف الإكسل هيشمل قسائم المرتب كاملة بصافيها وبنودها. متأكد إنك عايز تصدّره؟"
+                        "الملف هيشمل قسائم المرتب كاملة. متأكد؟"
                     }
                 }
                 div { class: "btnrow",
@@ -6330,13 +6355,13 @@ fn SalaryTab(data: Signal<AppData>, mut message: Signal<String>, mut salary_reve
 #[cfg(target_os = "android")]
 fn do_backup_export(password: &str, mode: &str, message: &mut Signal<String>) {
     if password.chars().count() < 6 {
-        message.set("كلمة سر النسخة الاحتياطية لازم 6 حروف على الأقل".to_string());
+        message.set("كلمة السر لازم 6 حروف على الأقل.".to_string());
         return;
     }
     let store = AppStore::device();
     let files = store.backup_bundle();
     if files.is_empty() {
-        message.set("مفيش بيانات لسه عشان نعمل نسخة احتياطية".to_string());
+        message.set("مفيش بيانات لسه.".to_string());
         return;
     }
     let bundle = Value::obj(vec![
@@ -6382,7 +6407,7 @@ fn do_backup_export(password: &str, mode: &str, message: &mut Signal<String>) {
             ("mode", Value::Str(mode.to_string())),
         ],
     );
-    message.set("اتعملت نسخة احتياطية مشفرة — اختار هتحفظها فين، واحفظ كلمة سرها في مكان أمين".to_string());
+    message.set("اتعملت النسخة — اختار مكان حفظها، واحفظ كلمة سرها.".to_string());
 }
 
 /// Restore from files/import_backup.bin (picked via shell SAF).
@@ -6391,7 +6416,7 @@ fn do_backup_restore(password: &str, data: &mut Signal<AppData>, message: &mut S
     let store = AppStore::device();
     let path = store.base.join("import_backup.bin");
     let Ok(bytes) = std::fs::read(&path) else {
-        message.set("اختار ملف النسخة الاحتياطية الأول من زر «اختيار ملف الاسترجاع»".to_string());
+        message.set("اختار ملف النسخة الاحتياطية الأول.".to_string());
         return;
     };
     match basmety::pro::backup_decrypt(password, &bytes) {
@@ -6420,7 +6445,7 @@ fn do_backup_restore(password: &str, data: &mut Signal<AppData>, message: &mut S
                     haptic();
                     data.set(load_data());
                     message.set(format!(
-                        "اتسترجعت النسخة الاحتياطية بنجاح ({n} ملف) — بياناتك وإعداداتك رجعت زي ما كانت"
+                        "اتسترجعت النسخة ({n} ملف)."
                     ));
                 }
                 Err(e) => message.set(e),
@@ -6538,14 +6563,13 @@ fn SettingsTab(
         div { class: "page-head", div { h1 { "الإعدادات" } } }
         div { class: "card",
             h2 { "المظهر" }
-            p { class: "small", "اختار الثيم اللي يعجبك — بيتحفظ وبيتطبق على طول." }
             div { class: "theme-grid",
                 for (tid, tname, grad) in [
-                    ("purple", "البنفسجي الملكي", "linear-gradient(135deg,#6d28d9,#2563eb)"),
-                    ("green", "الأخضر الحيوي", "linear-gradient(135deg,#16a34a,#22c55e)"),
+                    ("purple", "البنفسجي", "linear-gradient(135deg,#6d28d9,#2563eb)"),
+                    ("green", "الأخضر", "linear-gradient(135deg,#16a34a,#22c55e)"),
                     ("night", "الليلي", "linear-gradient(135deg,#0f172a,#06b6d4)"),
-                    ("gold", "المؤسسي الذهبي", "linear-gradient(135deg,#0b2a4a,#c9a227)"),
-                    ("copper", "الدافئ النحاسي", "linear-gradient(135deg,#b45309,#e8a06a)"),
+                    ("gold", "الذهبي", "linear-gradient(135deg,#0b2a4a,#c9a227)"),
+                    ("copper", "النحاسي", "linear-gradient(135deg,#b45309,#e8a06a)"),
                 ] {
                     button {
                         class: if d.settings.theme_id == tid { "theme-opt sel" } else { "theme-opt" },
@@ -6586,8 +6610,8 @@ fn SettingsTab(
                 if theme_auto() { "شغال" } else { "مقفول" }
             }
             p { class: "small",
-                "لما يكون شغال والموبايل في الوضع الليلي، بصمتي بيستخدم ألوان ليلية تلقائيًا "
-                "والثيم المختار فوق بيفضل هو الأساس — تقدر تغيّره في أي وقت."
+                "مع وضع الموبايل الليلي، الألوان بتتغير تلقائيًا "
+                "والثيم المختار بيفضل الأساس."
             }
         }
 
@@ -6595,9 +6619,9 @@ fn SettingsTab(
             h2 { "الاسم المعروض" }
             p { class: "small",
                 if d.settings.portal_name.is_empty() {
-                    "الاسم بييجي من حسابك في البوابة بعد أول مزامنة مرتب، أو اكتبه هنا بنفسك. لو فاضي، التحية بتظهر من غير اسم."
+                    "بييجي من البوابة بعد أول مزامنة مرتب، أو اكتبه هنا."
                 } else {
-                    "اسمك من البوابة: {d.settings.portal_name}. اكتب هنا اسم مختلف لو عايز التحية تستخدمه."
+                    "اسمك من البوابة: {d.settings.portal_name}."
                 }
             }
             label { class: "f", r#for: "set-name", "الاسم المعروض (اختياري)" }
@@ -6620,7 +6644,7 @@ fn SettingsTab(
                     if err_latest { p { class: "field-err", role: "alert", "اكتب وقت زي 10:30" } }
                 }
             }
-            p { class: "small", "الدخول بين بداية الدوام وآخر ميعاد دخول مرن ومش تأخير. التأخير = الدخول − آخر ميعاد دخول، وعدّاد الساعات بيبدأ من دخولك الفعلي." }
+            p { class: "small", "الدخول لحد آخر ميعاد مش تأخير، والعدّاد بيبدأ من دخولك." }
             div { class: "row2",
                 div {
                     label { class: "f", r#for: "set-req", "ساعات الشغل المطلوبة" }
@@ -6635,13 +6659,13 @@ fn SettingsTab(
             }
             h3 { "فترة الشهر" }
             p { class: "small",
-                "كل موظف فترة شهره مختلفة: اكتب يوم بداية فترتك ويوم نهايتها زي ما هي عندك في الجامعة "
-                "(مثال بداية 21 ونهاية 20 = من 21 نوفمبر لحد 20 ديسمبر). النهاية لازم تكون اليوم اللي قبل بداية الفترة اللي بعدها، "
-                "وبصمتي هيظبطها لك تلقائيًا وانت بتكتب البداية. الافتراضي 1–31 هو الشهر الميلادي."
+                "اكتب يوم بداية فترتك ونهايتها زي ما هي في الجامعة "
+                "(مثال: 21 لحد 20). "
+                "النهاية بتتظبط تلقائيًا مع البداية. الافتراضي 1–31."
             }
             if !s0.period_set {
                 p { class: "alert warn", role: "alert",
-                    "لسه ما ظبطتش فترة شهرك — الحسابات ماشية بالشهر الميلادي لحد ما تحفظ هنا."
+                    "لسه ما ظبطتش فترتك — الحساب بالشهر الميلادي."
                 }
             }
             div { class: "row2",
@@ -6675,15 +6699,15 @@ fn SettingsTab(
             if let Some(e) = &period_err {
                 p { class: "field-err", role: "alert", "{e}" }
             } else if let Some(prev) = &period_preview {
-                p { class: "small", "فترتك الحالية هتبقى: {prev} — وكل الحسابات (ملخص الفترة، الأذونات، الويدجت، الـPDF) هتمشي عليها." }
+                p { class: "small", "فترتك هتبقى: {prev}" }
             }
             h3 { "تاريخ بداية الشغل" }
             p { class: "small",
-                "الأيام اللي قبل التاريخ ده عمرها ما هتتعلّم «بدون بصمة» في المزامنة أو الشهر. سيبه فاضي لو مش عايز حد بداية."
+                "الأيام قبل التاريخ ده مش هتتحسب «بدون بصمة»."
             }
             label { class: "f", r#for: "set-work-start", "تاريخ بداية الشغل (اختياري)" }
             DatePicker { id: "set-work-start", value: work_start, today, placeholder: "من غير حد بداية", allow_clear: true }
-            if err_work_start { p { class: "field-err", role: "alert", "اختار تاريخ حقيقي من التقويم أو سيبه فاضي" } }
+            if err_work_start { p { class: "field-err", role: "alert", "اختار تاريخ من التقويم أو سيبه فاضي" } }
             h3 { "التنبيهات والتذكير" }
             div { class: "row2",
                 div {
@@ -6709,22 +6733,21 @@ fn SettingsTab(
                     if err_qe { p { class: "field-err", role: "alert", "اكتب وقت زي 06:00" } }
                 }
             }
-            p { class: "small", "في ساعات الهدوء مفيش أي تنبيهات من بصمتي." }
+            p { class: "small", "في ساعات الهدوء مفيش تنبيهات." }
             label { class: "f", "مزامنة تلقائية عند فتح التطبيق (لو جلسة البوابة شغالة)" }
             button { class: "btn ghost", aria_pressed: if auto_sync() { "true" } else { "false" }, onclick: move |_| auto_sync.set(!auto_sync()),
                 if auto_sync() { "شغالة" } else { "مقفولة" } }
             label { class: "f", "مزامنة صامتة كل ساعة في الخلفية" }
             button { class: "btn ghost", aria_pressed: if bg_sync() { "true" } else { "false" }, onclick: move |_| bg_sync.set(!bg_sync()),
                 if bg_sync() { "شغالة" } else { "مقفولة" } }
-            p { class: "small", "المزامنة في الخلفية صامتة تمامًا — مفيش نوافذ ولا رسائل، البيانات بتتحدّث في مكانها بس." }
             label { class: "f", "تنبيه نسيان بصمة الخروج" }
             button { class: "btn ghost", aria_pressed: if forgotten_alert() { "true" } else { "false" }, onclick: move |_| forgotten_alert.set(!forgotten_alert()),
                 if forgotten_alert() { "شغال" } else { "مقفول" } }
-            p { class: "small", "لو بصمت دخول وعدّى ميعاد انصرافك من غير بصمة خروج، هننبّهك — وبيحترم ساعات الهدوء." }
+            p { class: "small", "لو عدّى انصرافك من غير بصمة خروج، هننبّهك." }
             label { class: "f", "ملخص شهري في أول الفترة" }
             button { class: "btn ghost", aria_pressed: if monthly_summary_on() { "true" } else { "false" }, onclick: move |_| monthly_summary_on.set(!monthly_summary_on()),
                 if monthly_summary_on() { "شغال" } else { "مقفول" } }
-            p { class: "small", "في أول يوم من الفترة الجديدة الساعة 9 الصبح، ملخص الفترة اللي خلصت: حضور وتأخير وأذونات ومأموريات وإجازات." }
+            p { class: "small", "أول يوم في الفترة الجديدة، 9 الصبح." }
             h3 { "قفل التطبيق" }
             label { class: "f", "قفل التطبيق بالبصمة" }
             button {
@@ -6732,7 +6755,7 @@ fn SettingsTab(
                 aria_pressed: if app_lock() { "true" } else { "false" },
                 onclick: move |_| {
                     if !app_lock() && biometric_blocked {
-                        message.set("جهازك مش مفعّل بصمة/رمز قفل — فعّله من إعدادات الموبايل الأول".to_string());
+                        message.set("فعّل بصمة أو رمز قفل من إعدادات الموبايل الأول.".to_string());
                         return;
                     }
                     app_lock.set(!app_lock());
@@ -6741,22 +6764,22 @@ fn SettingsTab(
             }
             if biometric_blocked {
                 p { class: "alert warn", role: "alert",
-                    "جهازك مش مفعّل بصمة/رمز قفل — فعّله من إعدادات الموبايل الأول"
+                    "فعّل بصمة أو رمز قفل من إعدادات الموبايل الأول."
                 }
             }
             p { class: "small",
-                "لما يكون شغال، بصمتي بيفتح على شاشة قفل وبيطلب بصمتك أو رمز قفل الموبايل قبل ما يعرض أي بيانات. "
-                "بيتفعّل من أول مرة تفتح التطبيق بعد الحفظ."
+                "بيطلب بصمتك أو رمز الموبايل قبل عرض أي بيانات. "
+                "بيتفعّل من أول فتح بعد الحفظ."
             }
             if any_err {
-                p { class: "alert bad", role: "alert", "في قيم مش صالحة متعلم عليها فوق — صلّحها الأول، الحفظ مش هيتم بيها." }
+                p { class: "alert bad", role: "alert", "في قيم مش صالحة متعلم عليها فوق — صلّحها الأول." }
             }
             button {
                 class: "btn",
                 disabled: any_err,
                 onclick: move |_| {
                     if any_err {
-                        message.set("مقدرناش نحفظ الإعدادات — في قيم مش صالحة متعلم عليها".to_string());
+                        message.set("مقدرناش نحفظ — في قيم مش صالحة متعلم عليها.".to_string());
                         return;
                     }
                     let store = AppStore::device();
@@ -6819,7 +6842,7 @@ fn SettingsTab(
                         message.set(e);
                         return;
                     }
-                    message.set("اتحفظت الإعدادات واتعاد حساب الأيام بالقواعد الجديدة".to_string());
+                    message.set("اتحفظت الإعدادات.".to_string());
                 },
                 "حفظ الإعدادات"
             }
@@ -6828,9 +6851,9 @@ fn SettingsTab(
         div { class: "card",
             h2 { "إذن التنبيهات" }
             if p.known && p.notifications {
-                p { "التنبيهات مسموحة — تذكير الانصراف وتنبيه الأيام بدون بصمة هيوصلوك." }
+                p { "التنبيهات مسموحة." }
             } else {
-                p { "عشان تذكير الانصراف وتنبيه الأيام بدون بصمة يوصلوك، اسمح لبصمتي يبعت تنبيهات." }
+                p { "اسمح بالتنبيهات عشان توصلك التذكيرات." }
                 button {
                     class: "btn",
                     onclick: move |_| {
@@ -6841,7 +6864,7 @@ fn SettingsTab(
                 }
             }
             if p.known && !p.exact_alarm {
-                p { class: "small", "تنبيه: إذن المنبهات الدقيقة مقفول — تذكير الانصراف ممكن يتأخر شوية. تقدر تفتحه من إعدادات النظام." }
+                p { class: "small", "إذن المنبهات الدقيقة مقفول — التذكير ممكن يتأخر." }
                 button {
                     class: "btn ghost",
                     onclick: move |_| send_cmd("open_exact_alarm_settings", vec![]),
@@ -6859,8 +6882,8 @@ fn SettingsTab(
             h2 { "بوابة الموظف (ERP)" }
             h3 { "الدخول التلقائي" }
             if let Some(saved_user) = &saved_cred_user {
-                p { "بيانات الدخول محفوظة لـ {saved_user} — لو جلسة البوابة انتهت، بصمتي هيدخل لوحده (في المزامنة الصامتة كمان)، ولو طلب أكدته وقف على صفحة الدخول هيعيد تقديمه مرة واحدة بعد الدخول." }
-                p { class: "small", "محفوظة مشفرة على موبايلك بس بمفتاح نظام أندرويد، ومش بتطلع في نسخ احتياطي ولا بتتبعت لأي حتة غير صفحة دخول البوابة نفسها." }
+                p { "بيانات الدخول محفوظة لـ {saved_user} — الدخول تلقائي لو الجلسة انتهت." }
+                p { class: "small", "مشفرة على موبايلك بس، ومش بتتبعت غير لصفحة دخول البوابة." }
                 if !confirm_clear_creds() {
                     button {
                         class: "btn danger",
@@ -6868,7 +6891,7 @@ fn SettingsTab(
                         "مسح بيانات الدخول المحفوظة"
                     }
                 } else {
-                    p { "هتمسح اليوزر والباسورد المحفوظين وترجع تسجّل دخول يدوي كل ما الجلسة تنتهي — متأكد؟" }
+                    p { "هتمسح بيانات الدخول المحفوظة وترجع تسجّل يدوي — متأكد؟" }
                     div { class: "btnrow",
                         button {
                             class: "btn danger",
@@ -6884,14 +6907,14 @@ fn SettingsTab(
                 }
             } else {
                 p { class: "small",
-                    "اكتب يوزر وباسورد البوابة مرة واحدة هنا، وبصمتي هيحفظهم مشفرين على موبايلك بس "
-                    "(مفتاح نظام أندرويد، من غير نسخ احتياطي) ويدخل لوحده كل ما جلسة البوابة تنتهي — "
-                    "في المزامنة الصامتة كمان. مش بيتبعتوا لأي حتة غير صفحة دخول البوابة نفسها."
+                    "اكتب بيانات البوابة مرة واحدة، وهتتحفظ مشفرة على موبايلك بس "
+                    "ويدخل لوحده كل ما الجلسة تنتهي. "
+                    "مش بيتبعتوا غير لصفحة دخول البوابة."
                 }
-                label { class: "f", r#for: "cred-user", "يوزر البوابة (إيميل الـ ERP)" }
+                label { class: "f", r#for: "cred-user", "اسم مستخدم البوابة" }
                 input { id: "cred-user", r#type: "text", value: "{cred_user()}", autocomplete: "username",
                     oninput: move |e| cred_user.set(e.value()) }
-                label { class: "f", r#for: "cred-pass", "باسورد البوابة" }
+                label { class: "f", r#for: "cred-pass", "كلمة سر البوابة" }
                 input { id: "cred-pass", r#type: "password", value: "{cred_pass()}", autocomplete: "current-password",
                     oninput: move |e| cred_pass.set(e.value()) }
                 button {
@@ -6903,13 +6926,13 @@ fn SettingsTab(
                             ("password", Value::Str(cred_pass())),
                         ]);
                         cred_pass.set(String::new());
-                        message.set("اتحفظت بيانات الدخول مشفرة على موبايلك — من هنا ورايح الدخول تلقائي".to_string());
+                        message.set("اتحفظت بيانات الدخول — الدخول بقى تلقائي.".to_string());
                     },
                     "احفظ وفعّل الدخول التلقائي"
                 }
             }
             p { class: "small",
-                "تسجيل الدخول نفسه بيتم في صفحة الجامعة جوه التطبيق، وكوكي الجلسة بيتحفظ على جهازك ومش بيطلع في نسخ احتياطي."
+                "تسجيل الدخول بيتم في صفحة الجامعة جوه التطبيق."
             }
             div { class: "btnrow",
                 button { class: "btn ghost", onclick: move |_| cmd_open_portal("login"), "تسجيل دخول البوابة" }
@@ -6922,14 +6945,14 @@ fn SettingsTab(
                     "جلسة جديدة (تسجيل خروج من البوابة)"
                 }
             } else {
-                p { "هتسجّل خروج من البوابة جوه التطبيق وهتحتاج تسجّل دخول من جديد — متأكد؟" }
+                p { "هتسجّل خروج من البوابة — متأكد؟" }
                 div { class: "btnrow",
                     button {
                         class: "btn danger",
                         onclick: move |_| {
                             send_cmd("clear_session", vec![]);
                             confirm_clear.set(false);
-                            message.set("اتمسحت جلسة البوابة — سجّل دخولك من جديد لما تزَامِن".to_string());
+                            message.set("اتمسحت جلسة البوابة.".to_string());
                         },
                         "أيوه، جلسة جديدة"
                     }
@@ -6943,7 +6966,7 @@ fn SettingsTab(
             p { class: "small", "المصدر: {holiday_source}"
                 if !holiday_updated.is_empty() { " • آخر تحديث {holiday_updated}" }
             }
-            p { class: "small", "أيام الإجازة وأيام الراحة عمرها ما بتتحسب ناقصة ولا بدون بصمة." }
+            p { class: "small", "الإجازات وأيام الراحة مش بتتحسب ناقصة." }
             div { class: "btnrow",
                 button {
                     class: "btn ghost",
@@ -6975,7 +6998,7 @@ fn SettingsTab(
 
         div { class: "card",
             h2 { "التحديثات" }
-            p { class: "small", "النسخة الحالية: {VERSION_NAME} (كود {VERSION_CODE}) — التحديث اختياري دايمًا، عمره ما هيتفرض عليك." }
+            p { class: "small", "النسخة الحالية: {VERSION_NAME} (كود {VERSION_CODE})" }
             if let Some(u) = update() {
                 p { "في نسخة أحدث: {u.version_name}"
                     if !u.notes.is_empty() { " — {u.notes}" }
@@ -7006,8 +7029,8 @@ fn SettingsTab(
         div { class: "card",
             h2 { "نسخة احتياطية مشفرة" }
             p { class: "small",
-                "ملف واحد مشفر بكلمة سر من اختيارك فيه بصماتك وإعداداتك وطلباتك ومرتبك ومسوداتك. "
-                "كلمة سر البوابة وكوكي الجلسة مش داخلين أبدًا. لو نسيت كلمة سر النسخة، محدش يقدر يفتحها."
+                "ملف مشفر بكلمة سر فيه بياناتك. "
+                "بيانات البوابة مش داخلة. لو نسيت كلمة السر، النسخة مش هتتفتح."
             }
             label { class: "f", r#for: "backup-pass", "كلمة سر النسخة الاحتياطية (6 حروف على الأقل)" }
             input { id: "backup-pass", r#type: "password", value: "{backup_pass()}",
@@ -7020,7 +7043,7 @@ fn SettingsTab(
                     "شارك نسخة احتياطية" }
             }
             h3 { "استرجاع نسخة احتياطية" }
-            p { class: "small", "الاسترجاع هيبدّل بيانات التطبيق الحالية باللي في النسخة (القديم بيتحفظ كنسخة .bak على الجهاز)." }
+            p { class: "small", "الاسترجاع هيبدّل بياناتك الحالية باللي في النسخة." }
             button { class: "btn ghost", onclick: move |_| send_cmd("import_backup", vec![]),
                 "اختيار ملف الاسترجاع" }
             label { class: "f", r#for: "restore-pass", "كلمة سر النسخة اللي هتسترجعها" }
@@ -7049,12 +7072,12 @@ fn SettingsTab(
             }
             if d.state.last_sync_status == "partial" {
                 p { class: "small",
-                    "آخر محاولة كانت مزامنة جزئية ({fmt_last_sync_ar(&d.state.last_partial_sync)}) — مش محسوبة مزامنة كاملة."
+                    "آخر محاولة كانت مزامنة جزئية ({fmt_last_sync_ar(&d.state.last_partial_sync)})."
                 }
             }
             if !d.state.coverage_from.is_empty() {
                 p { class: "small",
-                    "فترة التقييم المثبتة لكشف الأيام بدون بصمة: {d.state.coverage_from} لحد {d.state.coverage_to}"
+                    "فترة كشف الأيام بدون بصمة: {d.state.coverage_from} لحد {d.state.coverage_to}"
                 }
             }
             if !d.state.last_sync_error.is_empty() {
@@ -7064,7 +7087,7 @@ fn SettingsTab(
                 if d.state.last_sync_error.is_empty() {
                     "آخر مزامنة عدّت من غير مشاكل."
                 } else {
-                    "آخر مشكلة: البيانات القديمة محفوظة زي ما هي، والمزامنة هتتحاول تاني لوحدها."
+                    "آخر مشكلة: بياناتك القديمة زي ما هي."
                 }
             }
             button {
@@ -7098,7 +7121,7 @@ fn SettingsTab(
         if let Some(mig) = d.migration.clone() {
             div { class: "card",
                 h2 { "ترحيل بيانات النسخة القديمة" }
-                p { class: "small", "اتعمل مرة واحدة في {fmt_last_sync_ar(&mig.done_at)}، والملفات الأصلية فضلت زي ما هي ما اتمسحتش." }
+                p { class: "small", "اتعمل في {fmt_last_sync_ar(&mig.done_at)}، والملفات الأصلية زي ما هي." }
                 if !mig.employee_name.is_empty() || !mig.employee_id.is_empty() {
                     p { class: "small", "الموظف: {mig.employee_name} ({mig.employee_id})" }
                 }
@@ -7115,10 +7138,10 @@ fn SettingsTab(
             h2 { "عن التطبيق" }
             p { class: "small",
                 "بصمتي — الإصدار {VERSION_NAME}: "
-                "مزامنة بصمات وطلبات ومرتب من بوابة الجامعة، تقديم طلبات بمراجعة وتأكيد صريح، "
-                "تسوية ونقص وأوفر تايم، رسوم بيانية، تصدير Excel وPDF، "
-                "وترحيل بيانات النسخة القديمة. كلمة سر البوابة بتتكتب في صفحة الجامعة نفسها "
-                "ومش بتتحفظ في التطبيق أبدًا. تقدير المرتب تقدير بس، مش رقم رسمي."
+                "بصمات وطلبات ومرتب من بوابة الجامعة، "
+                "تسوية وتصدير Excel وPDF. "
+                "كلمة سر البوابة بتتكتب في صفحة الجامعة "
+                "وتقدير المرتب مش رقم رسمي."
             }
             div { class: "btnrow",
                 button {
@@ -7127,7 +7150,7 @@ fn SettingsTab(
                         ("mode", Value::Str("browse".to_string())),
                         ("url", Value::Str("https://erp.hu.edu.eg/hri/en/time_off_application".to_string())),
                     ]),
-                    "قدّم إذن من البوابة (بيفتح برّه التطبيق)"
+                    "قدّم إذن من البوابة"
                 }
                 button {
                     class: "btn ghost",
@@ -7135,7 +7158,7 @@ fn SettingsTab(
                         ("mode", Value::Str("browse".to_string())),
                         ("url", Value::Str("https://erp.hu.edu.eg/hri/en/leave_application".to_string())),
                     ]),
-                    "قدّم إجازة من البوابة (بيفتح برّه التطبيق)"
+                    "قدّم إجازة من البوابة"
                 }
             }
         }

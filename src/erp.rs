@@ -15,8 +15,8 @@ pub const ERP_CHECKIN_URL: &str = "https://erp.hu.edu.eg/hri/en/check_in_out";
 pub const VERSION_URL: &str = "https://raw.githubusercontent.com/ahmed15500/basmety/main/version.json";
 pub const HOLIDAYS_URL: &str =
     "https://www.presidency.eg/ar/%D9%85%D8%B5%D8%B1/%D8%A7%D9%84%D8%B9%D8%B7%D9%84%D8%A7%D8%AA-%D8%A7%D9%84%D8%B1%D8%B3%D9%8A%D9%85%D9%8A%D8%A9/";
-pub const VERSION_CODE: i64 = 34;
-pub const VERSION_NAME: &str = "2.9.0";
+pub const VERSION_CODE: i64 = 42;
+pub const VERSION_NAME: &str = "2.10.7";
 
 // ------------------------------------------------------------ Cairo time
 
@@ -258,7 +258,7 @@ pub fn assess_completeness(result: &ExtractResult) -> (SyncCompleteness, Vec<Str
     // driven successfully — a custom period spans two calendar
     // months, so one filter alone can never prove completeness.
     if result.filters.is_empty() {
-        reasons.push("فلاتر الشهر في البوابة (الحالي/الماضي/اليوم) ما اتقرتش كلها".to_string());
+        reasons.push("فلاتر الشهر ما اتقرتش كلها".to_string());
     } else {
         for want in ["current", "past", "today"] {
             match result.filters.iter().find(|f| f.id == want) {
@@ -284,7 +284,7 @@ pub fn assess_completeness(result: &ExtractResult) -> (SyncCompleteness, Vec<Str
         Some(true) => (SyncCompleteness::Partial, reasons),
         Some(false) => {
             if reasons.is_empty() {
-                reasons.push("القراءة نفسها قالت إنها مش كاملة".to_string());
+                reasons.push("القراءة مش كاملة".to_string());
             }
             (SyncCompleteness::Partial, reasons)
         }
@@ -296,7 +296,7 @@ pub fn assess_completeness(result: &ExtractResult) -> (SyncCompleteness, Vec<Str
                 (SyncCompleteness::Complete, reasons)
             } else {
                 if reasons.is_empty() {
-                    reasons.push("مفيش إثبات إن كل الصفحات اتقرت".to_string());
+                    reasons.push("مش كل الصفحات اتقرت".to_string());
                 }
                 (SyncCompleteness::Partial, reasons)
             }
@@ -726,7 +726,7 @@ pub fn apply_sync(
     let (completeness, reasons) = assess_completeness(result);
 
     if result.error.as_deref() == Some("login") {
-        let msg = "جلسة البوابة انتهت — سجّل دخولك في البوابة من جوه التطبيق وبعدين زامِن تاني".to_string();
+        let msg = "جلسة البوابة انتهت — سجّل دخولك وزامِن تاني.".to_string();
         state.last_sync_error = msg.clone();
         state.last_sync_status = SyncCompleteness::Failed.id().to_string();
         state.session_hint = "login".to_string();
@@ -736,7 +736,7 @@ pub fn apply_sync(
             time: now_stamp.to_string(),
             endpoint: "مزامنة البوابة".to_string(),
             ok: false,
-            detail: "الصفحة اللي اتقرت كانت صفحة الدخول — الجلسة منتهية، البيانات المحفوظة زي ما هي".to_string(),
+            detail: "صفحة دخول — الجلسة انتهت، وبياناتك زي ما هي.".to_string(),
         });
         let mut out = SyncOutcome::failed(msg);
         out.save_error = save_error;
@@ -744,7 +744,7 @@ pub fn apply_sync(
     }
 
     if result.events.is_empty() {
-        let msg = "المزامنة مكملتش — مقدرناش نقرا أي بصمة من صفحة البوابة".to_string();
+        let msg = "المزامنة ما كملتش — مقدرناش نقرا بصمات من البوابة.".to_string();
         state.last_sync_error = msg.clone();
         state.last_sync_status = SyncCompleteness::Failed.id().to_string();
         let save_error = store.save_state(&state).err().map(|e| e.to_string());
@@ -753,7 +753,7 @@ pub fn apply_sync(
             endpoint: "مزامنة البوابة".to_string(),
             ok: false,
             detail: format!(
-                "اتزارت {} صفحة وملقيناش ولا بصمة مقروءة — البيانات المحفوظة زي ما هي وآخر مزامنة ناجحة ما اتغيرتش.{}",
+                "ملقيناش بصمات مقروءة في {} صفحة — بياناتك زي ما هي.{}",
                 result.per_page.len(),
                 result.error.as_ref().map(|e| format!("ملحوظة: {e}")).unwrap_or_default()
             ),
@@ -819,7 +819,7 @@ pub fn apply_sync(
                 time: now_stamp.to_string(),
                 endpoint: "تقييم الأيام بدون بصمة".to_string(),
                 ok: false,
-                detail: "اتخطى: مفيش ولا بصمة دخول واحدة جوه فترة التقييم المثبتة".to_string(),
+                detail: "اتخطى: مفيش بصمة دخول في الفترة".to_string(),
             });
         }
     } else {
@@ -828,7 +828,7 @@ pub fn apply_sync(
             endpoint: "تقييم الأيام بدون بصمة".to_string(),
             ok: false,
             detail: format!(
-                "اتخطى: المزامنة جزئية ({}) — كشف الغياب محتاج قراءة كاملة مثبتة",
+                "اتخطى: المزامنة جزئية ({})",
                 reasons.join("؛ ")
             ),
         });
@@ -873,14 +873,14 @@ pub fn apply_sync(
             // last-full stamp and coverage stay, the error stays set.
             state.last_partial_sync = now_stamp.to_string();
             let why = if reasons.is_empty() {
-                "القراءة مش مثبتة الاكتمال".to_string()
+                "القراءة مش كاملة".to_string()
             } else {
                 reasons.join("؛ ")
             };
             state.last_sync_error = format!("مزامنة جزئية: {why}");
             format!(
-                "مزامنة جزئية — اتدمجت {} بصمة من {} يوم بس القراءة مش كاملة ({why}). \
-                 آخر مزامنة كاملة زي ما هي، وكشف الأيام بدون بصمة ما اشتغلش. زامِن تاني.",
+                "مزامنة جزئية — {} بصمة من {} يوم، والقراءة مش كاملة ({why}). \
+                 زامِن تاني.",
                 result.events.len(),
                 fetched.len()
             )
@@ -1092,7 +1092,7 @@ pub fn plan_issue_notifications_at(
             9100,
             "أيام من غير بصمة ".to_string(),
             format!(
-                "عندك {} شغل من غير بصمة ومحتاجة تصنيف — افتح بصمتي وصنّفهم (إجازة أو مأمورية).",
+                "عندك {} من غير بصمة — صنّفهم إجازة أو مأمورية.",
                 fmt_days_ar(missing.len() as i64)
             ),
             format!("missing-{today}"),
@@ -1107,7 +1107,7 @@ pub fn plan_issue_notifications_at(
                 9101,
                 format!("دخلت بعد آخر ميعاد للدخول {} ", fmt_hm12(settings.latest_entry)),
                 format!(
-                    "دخولك النهاردة {} — التأخير {} وممكن يتغطى بإذن دخول لو لسه عندك أذونات.",
+                    "دخلت {} — التأخير {}.",
                     d.in_time.map(fmt_hm).unwrap_or_default(),
                     fmt_minutes_ar(d.late_minutes)
                 ),
@@ -1225,7 +1225,7 @@ pub fn plan_checkout_reminder(
         remind_at: remind_min,
         title: "قرب ميعاد انصرافك ".to_string(),
         body: format!(
-            "دخلت {} ويومك الـ{} ساعات بيخلص {} — متنساش بصمة الخروج.",
+            "دخلت {}، ويومك {} ساعات وانصرافك {} — متنساش بصمة الخروج.",
             fmt_hm12(in_t),
             settings.required_hours,
             fmt_hm12(target_out.rem_euclid(1440))
@@ -1267,9 +1267,9 @@ impl UpdateCheck {
             UpdateCheck::Available(info) => {
                 format!("في تحديث جديد: {} (code {})", info.version_name, info.version_code)
             }
-            UpdateCheck::Latest => "انت على أحدث نسخة ✓".to_string(),
+            UpdateCheck::Latest => "دي أحدث نسخة.".to_string(),
             UpdateCheck::Failed(why) => {
-                format!("مقدرناش نتحقق من التحديثات ({why}) — جرّب تاني وانت متصل")
+                format!("مقدرناش نتحقق من التحديثات ({why}).")
             }
         }
     }
@@ -1373,11 +1373,13 @@ pub fn version_url_busted(base: &str, epoch_secs: i64) -> String {
 /// update" while showing no way to install it.
 pub fn update_banner_visible(
     version_code: i64,
+    current_code: i64,
     dismissed_code: i64,
     manual_shown_code: i64,
 ) -> bool {
-    version_code > dismissed_code
-        || (manual_shown_code > 0 && version_code == manual_shown_code)
+    version_code > current_code
+        && (version_code > dismissed_code
+            || (manual_shown_code > 0 && version_code == manual_shown_code))
 }
 
 /// Parse version.json; Some only when strictly newer than current.
@@ -1822,15 +1824,17 @@ mod tests {
     #[test]
     fn update_banner_dismissal_vs_manual_override() {
         // Never dismissed: shown.
-        assert!(update_banner_visible(31, 0, 0));
+        assert!(update_banner_visible(31, 30, 0, 0));
+        // Same installed version never shows, even if manual/dismissed state is stale.
+        assert!(!update_banner_visible(42, 42, 0, 42));
         // Dismissed version: auto check keeps it hidden...
-        assert!(!update_banner_visible(31, 31, 0));
+        assert!(!update_banner_visible(31, 30, 31, 0));
         // ...a newer version than the dismissed one shows again...
-        assert!(update_banner_visible(32, 31, 0));
+        assert!(update_banner_visible(32, 30, 31, 0));
         // ...and a manual check surfacing the dismissed version
         // overrides the dismissal for that version only.
-        assert!(update_banner_visible(31, 31, 31));
-        assert!(!update_banner_visible(30, 31, 31));
+        assert!(update_banner_visible(31, 30, 31, 31));
+        assert!(!update_banner_visible(30, 29, 31, 31));
     }
 
     #[test]
@@ -1845,6 +1849,10 @@ mod tests {
         ));
         assert_eq!(
             classify_update_response(true, Some(r#"{"versionCode":14,"apkUrl":"https://x/y.apk"}"#), VERSION_CODE),
+            UpdateCheck::Latest
+        );
+        assert_eq!(
+            classify_update_response(true, Some(r#"{"versionCode":42,"versionName":"2.10.7","apkUrl":"https://x/y.apk"}"#), VERSION_CODE),
             UpdateCheck::Latest
         );
         assert!(matches!(
