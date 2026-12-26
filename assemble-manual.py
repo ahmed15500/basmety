@@ -32,8 +32,8 @@ JAR = os.path.join(HOME, "workspace/tools/jdk17/bin/jar")
 KOTLIN_DEPS = os.path.join(HOME, "workspace/basmety/manual-build/deps")  # v2.10.2: back to Kotlin 2.1.10 stack of v2.9.0 (2.5.0 jump = black screen suspect)
 KEYSTORE = os.path.join(HOME, "workspace/basmety/signing/basmety-release.jks")
 SIGNING_TXT = os.path.join(HOME, "workspace/basmety/signing/SIGNING.txt")
-VERSION_CODE = 40
-VERSION_NAME = "2.10.5"
+VERSION_CODE = 41
+VERSION_NAME = "2.10.6"
 OUT_APK = os.path.join(PROJECT, f"Basmety-Rust-v{VERSION_NAME}.apk")
 USE_R8 = "--no-r8" not in sys.argv  # R8 shrink+obfuscate by default; --no-r8 = plain d8 fallback
 MAVEN = "https://dl.google.com/dl/android/maven2"
@@ -1392,9 +1392,7 @@ def main():
         f.write("""<?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item><shape android:shape="rectangle"><solid android:color="#F6F4FF" /></shape></item>
-    <item android:width="160dp" android:height="160dp" android:gravity="center">
-        <bitmap android:src="@mipmap/ic_launcher" android:gravity="center" />
-    </item>
+    <item android:width="160dp" android:height="160dp" android:gravity="center" android:drawable="@mipmap/ic_launcher" />
 </layer-list>
 """)
     # v2.7.0 home-screen widget resources

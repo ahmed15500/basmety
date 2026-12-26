@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/ahmed15500/basmety/releases/latest/download/Basmety.apk", "notes": "إصلاح السواد: MainActivity بداية مباشرة وبناء بلا R8", "versionCode": 40, "versionName": "2.10.5"}
+{"apkUrl": "https://github.com/ahmed15500/basmety/releases/download/v2.10.6/Basmety.apk", "notes": "إصلاح قفلة شاشة البداية: أيقونة تكيفية بدل bitmap", "versionCode": 41, "versionName": "2.10.6"}
