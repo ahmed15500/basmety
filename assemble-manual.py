@@ -32,8 +32,8 @@ JAR = os.path.join(HOME, "workspace/tools/jdk17/bin/jar")
 KOTLIN_DEPS = os.path.join(HOME, "workspace/basmety/manual-build/deps")  # v2.10.2: back to Kotlin 2.1.10 stack of v2.9.0 (2.5.0 jump = black screen suspect)
 KEYSTORE = os.path.join(HOME, "workspace/basmety/signing/basmety-release.jks")
 SIGNING_TXT = os.path.join(HOME, "workspace/basmety/signing/SIGNING.txt")
-VERSION_CODE = 42
-VERSION_NAME = "2.10.7"
+VERSION_CODE = 43
+VERSION_NAME = "2.10.8"
 OUT_APK = os.path.join(PROJECT, f"Basmety-Rust-v{VERSION_NAME}.apk")
 USE_R8 = "--no-r8" not in sys.argv  # R8 shrink+obfuscate by default; --no-r8 = plain d8 fallback
 MAVEN = "https://dl.google.com/dl/android/maven2"

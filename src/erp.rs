@@ -15,8 +15,8 @@ pub const ERP_CHECKIN_URL: &str = "https://erp.hu.edu.eg/hri/en/check_in_out";
 pub const VERSION_URL: &str = "https://raw.githubusercontent.com/ahmed15500/basmety/main/version.json";
 pub const HOLIDAYS_URL: &str =
     "https://www.presidency.eg/ar/%D9%85%D8%B5%D8%B1/%D8%A7%D9%84%D8%B9%D8%B7%D9%84%D8%A7%D8%AA-%D8%A7%D9%84%D8%B1%D8%B3%D9%8A%D9%85%D9%8A%D8%A9/";
-pub const VERSION_CODE: i64 = 42;
-pub const VERSION_NAME: &str = "2.10.7";
+pub const VERSION_CODE: i64 = 43;
+pub const VERSION_NAME: &str = "2.10.8";
 
 // ------------------------------------------------------------ Cairo time
 

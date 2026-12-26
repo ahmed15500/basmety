@@ -3883,6 +3883,72 @@ fn MonthTab(data: Signal<AppData>, mut message: Signal<String>, mut editor_date:
             }
         }
         {
+            // سجل طلبات الفترة: from already-synced portal requests
+            // only (إجازات/مأموريات/أذونات), grouped with totals.
+            let reg = month_register(&d.requests.requests, period);
+            let reg_groups: Vec<(String, RegisterGroup)> = reg.groups().iter()
+                .map(|(label, g)| (label.to_string(), (*g).clone())).collect();
+            let reg_total = reg.total_in_period();
+            let reg_undated = reg.undated;
+            let reg_synced = reg.total_synced;
+            let reg_last_sync = d.requests.last_sync.clone();
+            rsx! {
+                div { class: "card",
+                    h2 { "سجل طلبات الفترة ({reg_total})" }
+                    p { class: "small",
+                        if reg_synced == 0 {
+                            "لسه مفيش طلبات متزامنة — زامِن من تبويب الطلبات وهتظهر هنا مجمعة."
+                        } else if !reg_last_sync.is_empty() {
+                            "من طلبات البوابة المتزامنة • آخر مزامنة {reg_last_sync}"
+                        } else {
+                            "من طلبات البوابة المتزامنة."
+                        }
+                    }
+                    div { class: "chips",
+                        for (label, g) in reg_groups.clone() {
+                            div { class: "chip",
+                                div { class: "v", "{g.rows.len()}" }
+                                div { class: "l", "{label} • {g.days_in_period} يوم في الفترة" }
+                            }
+                        }
+                    }
+                    for (label, g) in reg_groups.clone() {
+                        if !g.rows.is_empty() {
+                            h3 { "{label} — معتمد {g.approved} • قيد المراجعة {g.open} • مرفوض/ملغي {g.rejected_cancelled}" }
+                            for row in g.rows.clone() {
+                                {
+                                    let (_raw, tag_class) = request_status_tag(&row.status);
+                                    let tag_label = status_display_ar(&row.status);
+                                    rsx! {
+                                        div { class: "dayrow",
+                                            div {
+                                                div { class: "d1", "{row.title_ar()}"
+                                                    if !row.attendance.is_empty() { " — {row.attendance}" }
+                                                }
+                                                div { class: "d2",
+                                                    if let Some(dt) = row.date { "{date_label_ar(dt)} ({dt})" }
+                                                    if let Some(dt2) = row.date_to { " إلى {dt2}" }
+                                                    if !row.duration.is_empty() { " • المدة {row.duration}" }
+                                                    if !row.detail.is_empty() { " • {row.detail}" }
+                                                }
+                                            }
+                                            span { class: "tag {tag_class}", "{tag_label}" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if reg_total == 0 && reg_synced > 0 {
+                        p { class: "small", "مفيش طلبات في الفترة دي من اللي اتزامنوا ({reg_synced})." }
+                    }
+                    if reg_undated > 0 {
+                        p { class: "small", "في {reg_undated} طلب متزامن من غير تاريخ مقروء، ما اتحسبش في أي شهر." }
+                    }
+                }
+            }
+        }
+        {
             let bars = day_bars(&d.days, &d.settings, period, today);
             let worked_svg = svg_worked_vs_target(&bars);
             let totals_svg = svg_deficit_overtime(sum.deficit_minutes, sum.overtime_minutes);
